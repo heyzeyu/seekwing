@@ -33,6 +33,10 @@ process.stdin.on('end', () => process.exit(0));
 lines.on('line', async (line) => {
   try {
     const message = JSON.parse(line);
+    if (message.id === 'wrong-session' && !message.method) {
+      update(sessionId, {sessionUpdate:'agent_message_chunk',content:{type:'text',text:message.result.outcome.outcome}});
+      finish(); return;
+    }
     if (message.id === 'permission' && !message.method) {
       update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(message.result) } });
       permission = undefined;
@@ -61,12 +65,29 @@ lines.on('line', async (line) => {
       case 'session/prompt': {
         prompt = message;
         const text = message.params.prompt[0].text;
+        if (text.includes('CHECK_PROVIDER_ENV')) {
+          update(sessionId, {sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify({
+            deepseek:!!process.env.DEEPSEEK_API_KEY, grok:!!process.env.XAI_API_KEY, legacyGrok:!!process.env.GROK_CODE_XAI_API_KEY,
+          })}});
+          finish(); break;
+        }
+        if (text.includes('OTHER_SESSION')) {
+          update('other-session', {sessionUpdate:'agent_message_chunk',content:{type:'text',text:'UNRELATED_OUTPUT'}});
+          send({id:'wrong-session',method:'session/request_permission',params:{sessionId:'other-session',toolCall:{toolCallId:'wrong'},options:[
+            {optionId:'yes',name:'Allow once',kind:'allow_once'},{optionId:'no',name:'Reject once',kind:'reject_once'}
+          ]}});
+          break;
+        }
         hanging = text.includes('HANG');
         completeOnCancel = text.includes('COMPLETE_ON_CANCEL');
         const stateFile = path.join(process.env.DSH_HOME, sessionId + '.json');
         const state = JSON.parse(await readFile(stateFile, 'utf8'));
         state.turns++;
         await writeFile(stateFile, JSON.stringify(state));
+        if (text.includes('BURST')) {
+          for (let i=0;i<500;i++) update(sessionId,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'X'}});
+          finish(); break;
+        }
         update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'PRIVATE_THOUGHT_DO_NOT_RETAIN' } });
         update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'fixture-check', status: 'in_progress', rawInput: { mode: process.env.DSH_PERMISSION_MODE } });
         if (text.includes('PERMISSION')) {

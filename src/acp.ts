@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { InitializeResponse } from '@agentclientprotocol/sdk';
-import { privateDir, requireCommand, VERSION, type Config } from './config.js';
+import { privateDir, requireCommand, VERSION, workerEnv, type Config } from './config.js';
 import { AcpProcessWorker } from './acp-process.js';
 export { bounded } from './worker.js';
 
@@ -33,7 +33,7 @@ export class AcpWorker extends AcpProcessWorker {
     ]), { mode: 0o600 });
     return { command: this.config.command,
       args: [...this.config.commandArgs, '--profile', 'acp', '--patch', this.patchFile],
-      env: { ...this.config.env, DSH_HOME: this.config.harnessHome, DSH_PERMISSION_MODE: this.permissionMode } };
+      env: { ...workerEnv(this.config.env, 'deepseek'), DSH_HOME: this.config.harnessHome, DSH_PERMISSION_MODE: this.permissionMode } };
   }
   protected validateAgent(info: InitializeResponse): void {
     if (info.agentInfo?.name !== 'deepseek-harness-acp') throw new Error('The executable is not the official DeepSeek Harness ACP agent.');

@@ -21,6 +21,9 @@ export class DesktopClient {
       if (hello?.transport !== 'desktop' || hello?.protocolVersion !== DESKTOP_PROTOCOL_VERSION) throw new Error('Incompatible Desktop companion protocol. Update the companion with desktop-install and restart DeepSeek Harness.');
       return hello;
     } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('Desktop companion unavailable. Open DeepSeek Harness and check the configured endpoint. If the companion is missing, run seekwing desktop-install and restart Harness. Background mode is separate.');
+      }
       throw new Error(`Desktop companion unavailable. Run seekwing desktop-install, then restart DeepSeek Harness. ${String(error)}`);
     }
   }

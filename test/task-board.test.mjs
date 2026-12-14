@@ -318,6 +318,40 @@ test('an older output page starts at its beginning and explicit latest following
   assert.equal(out.scrollTop,1000);
 });
 
+test('the card flags failed tools and the partial twenty-call window even after completion',async()=>{
+  const h=harness();await h.init();
+  h.send('ui/notifications/tool-result',{structuredContent:task({status:'completed',toolCallCount:31,failedToolCallCount:1,toolCallViewTruncated:true,toolCalls:Array.from({length:20},(_,i)=>({toolCallId:'tool-'+i,status:'completed'}))})});
+  assert.match(h.elements.tasks.querySelector('.notices').textContent,/1 次工具调用失败/);
+  assert.match(h.elements.tasks.textContent,/仅显示.*20/);
+});
+
+test('read-only tool navigation locates failures, clears stale rows and preserves reply paging',async()=>{
+  const h=harness();await h.init();
+  const row=(i)=>({toolCallId:'call-'+i,title:'step '+i,status:i===1 || i===26?'failed':'completed'});
+  const page=offset=>task({status:'completed',toolCallCount:31,failedToolCallCount:2,failedToolCallOffsets:[1,26],
+    toolCallOffset:offset,toolCallViewTruncated:true,nextToolCallOffset:offset+20<31?offset+20:null,
+    toolCalls:Array.from({length:Math.min(20,31-offset)},(_,i)=>row(i+offset))});
+  h.send('ui/notifications/tool-result',{structuredContent:page(11)});
+  const [jump,older,newer]=h.elements.tasks.querySelector('.tool-paging').children;
+  const click=async(button,offset)=>{
+    button.onclick();await flush();
+    const req=h.calls().at(-1);
+    assert.equal(req.params.name,'get_task');
+    assert.equal(req.params.arguments.toolCallOffset,offset);
+    assert.equal(req.params.arguments.outputTail,true);
+    h.reply(req,{structuredContent:page(offset)});await flush();
+    assert.equal(h.elements.tasks.querySelector('.terminal-entry').dataset.toolCallId,'call-'+offset);
+  };
+  await click(jump,1);
+  assert.equal(h.elements.tasks.querySelector('.terminal-viewport').scrollTop,0);
+  assert.equal(h.elements.tasks.querySelector('[data-tool-call-id="call-30"]'),null);
+  await click(jump,26);
+  await click(jump,1);
+  await click(older,0);
+  await click(newer,20);
+  assert.equal(newer.hidden,true);
+});
+
 test('read errors label synchronization as interrupted and do not silently resume via the toggle',async()=>{
   const h=harness();await h.init();h.send('ui/notifications/tool-result',{structuredContent:task()});await h.poll();
   h.reply(h.calls().at(-1),{isError:true,content:[{type:'text',text:'Temporary connection failure'}]});await flush();

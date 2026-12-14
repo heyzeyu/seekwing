@@ -4,7 +4,7 @@ import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { privateDir, requireCommand, type Config } from './config.js';
+import { privateDir, requireCommand, workerEnv, type Config } from './config.js';
 
 export async function installDesktop(config: Config) {
   await requireCommand(config, 'deepseek');
@@ -27,7 +27,7 @@ export async function installDesktop(config: Config) {
   const desktopHome = path.resolve(config.env.SEEKWING_DESKTOP_HOME || config.env.DSH_HOME || path.join(homedir(), '.dsh'));
   // Official plugin management preserves the profile's product rows and user overrides.
   const child = spawn(config.command, [...config.commandArgs, 'plugin', '--profile', 'desktop', 'add', target],
-    { env: { ...config.env, DSH_HOME: desktopHome }, stdio: 'inherit', windowsHide: true });
+    { env: { ...workerEnv(config.env, 'deepseek'), DSH_HOME: desktopHome }, stdio: 'inherit', windowsHide: true });
   const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
   if (code !== 0) throw new Error(`Official Harness plugin installer exited with code ${code}. Stable companion files were preserved at ${target}.`);
   return { installed: pkg.version, desktopHome, companionPath: target, nextStep: 'Restart DeepSeek Harness, then run seekwing desktop-doctor. Existing background sessions are not migrated.' };

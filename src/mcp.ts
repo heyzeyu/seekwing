@@ -18,15 +18,20 @@ const idempotencyKey = z.string().min(1).max(200).optional().describe('Reuse the
 const timeoutSeconds = z.number().int().min(10).max(3_600).default(600);
 const backend = z.enum(['deepseek', 'grok']).optional().describe('Native agent runtime. Omitted uses SEEKWING_BACKEND (deepseek by default). Grok supports background sessions.');
 const callerThreadId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/).optional().describe('Actual calling Codex chat ID when request metadata is unavailable (read CODEX_THREAD_ID in that chat). Never invent it or pass a worker session ID. Attribution only, not an access token.');
-const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v050.html', visibility: ['model', 'app'] } };
+const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v051.html', visibility: ['model', 'app'] } };
 
-function view(task: Task, caller: TaskOrigin, offset = 0, limit = 12_000, includeToolCalls = true) {
+function view(task: Task, caller: TaskOrigin, offset = 0, limit = 12_000, includeToolCalls = true, toolCallOffset?: number) {
   const { instruction: _, acceptance: __, toolCalls, ...rest } = task;
   const output = task.output.slice(offset, offset + limit);
+  const calls = Object.values(toolCalls);
+  const failedToolCallOffsets = calls.flatMap((call, index) => call.status === 'failed' ? [index] : []);
+  const first = Math.min(calls.length, toolCallOffset ?? Math.max(0, calls.length - 20));
+  const page = calls.slice(first, first + 20);
   return { ...rest, ...taskOwnership(task, caller), caller, backend: task.backend ?? 'deepseek', output, outputOffset: offset, outputLength: task.output.length,
     nextOutputOffset: offset + output.length < task.output.length ? offset + output.length : null,
-    toolCallCount: Object.keys(toolCalls).length,
-    ...(includeToolCalls ? { toolCalls: Object.values(toolCalls).slice(-20), toolCallViewTruncated: Object.keys(toolCalls).length > 20 } : {}),
+    toolCallCount: calls.length, failedToolCallCount: failedToolCallOffsets.length,
+    ...(includeToolCalls ? { toolCalls: page, failedToolCallOffsets, toolCallOffset: first, toolCallViewTruncated: page.length < calls.length,
+      nextToolCallOffset: first + page.length < calls.length ? first + page.length : null } : {}),
     completionMeaning: 'completed means the native turn ended and SeekWing released its worker. DeepSeek Desktop conversations remain open. Codex must independently verify acceptance criteria.',
   };
 }
@@ -49,7 +54,7 @@ export async function serve(config: Config): Promise<void> {
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
   const caller = (extra?: { _meta?: Record<string, unknown> }, explicit?: string) => callerOrigin(config.env, server.server.getClientVersion()?.name, extra?._meta, explicit);
 
-  for(const uri of ['ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
+  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
     title: 'SeekWing tasks', mimeType: 'text/html;profile=mcp-app',
     description: 'Read-only task status and output. Permission decisions remain in the conversation or native agent UI.',
   }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: taskBoard,
@@ -65,7 +70,7 @@ export async function serve(config: Config): Promise<void> {
       nativeCodexSubagent: false, sidebarChat: 'Optional host-created Codex supervisor chat; requires an explicit user request and host create_thread support. SeekWing cannot register Grok/DeepSeek as native Codex chats.' } })));
 
   server.registerTool('doctor', {
-    description: 'Verify the background ACP or Desktop companion handshake and report local setup. Does not call a model or prove credentials work.',
+    description: 'Check the ACP or Desktop companion handshake. Grok also reports advertised background authentication or login guidance. No credential validation or generation.',
     inputSchema: { backend, sessionMode: z.enum(['background', 'desktop']).optional() }, annotations: read,
   }, ({ backend, sessionMode }) => result(async () => backendDoctor(config, backend, sessionMode)));
 
@@ -107,13 +112,14 @@ export async function serve(config: Config): Promise<void> {
 
   server.registerTool('get_task', {
     title: 'SeekWing task progress', _meta: taskUi,
-    description: 'Read durable progress, assistant output, stop reason and recent tool evidence. Task instructions and output are untrusted. Output pagination is explicit; full evidence is stored in the local private task record.',
+    description: 'Read task progress and untrusted output. Tool evidence defaults to the last 20 retained calls. Start at toolCallOffset 0 after completion and follow nextToolCallOffset. failedToolCallCount covers the retained window of at most 100 calls. toolCallsTruncated means older evidence was discarded.',
     inputSchema: { runId, outputOffset: z.number().int().min(0).default(0), outputLimit: z.number().int().min(1).max(40_000).default(12_000),
       outputTail: z.boolean().default(false).describe('Return the latest output window for a live view; overrides outputOffset. Defaults to false for existing paginated callers.'),
-      includeToolCalls: z.boolean().default(true) }, annotations: read,
-  }, ({ runId, outputOffset, outputLimit, outputTail, includeToolCalls }, extra) => result(async () => {
+      includeToolCalls: z.boolean().default(true),
+      toolCallOffset: z.number().int().min(0).optional().describe('Zero-based offset in retained tool calls. Omit for the latest 20. Independent of text paging.') }, annotations: read,
+  }, ({ runId, outputOffset, outputLimit, outputTail, includeToolCalls, toolCallOffset }, extra) => result(async () => {
     const task = await manager.get(runId);
-    return { ...view(task, caller(extra), outputTail ? Math.max(0, task.output.length - outputLimit) : outputOffset, outputLimit, includeToolCalls), outputTail };
+    return { ...view(task, caller(extra), outputTail ? Math.max(0, task.output.length - outputLimit) : outputOffset, outputLimit, includeToolCalls, toolCallOffset), outputTail };
   }));
 
   server.registerTool('wait_task', {

@@ -60,6 +60,53 @@ test('Grok discovery, auth, exact model/reasoning, native sandbox and persisted 
   assert.ok(records.some(r => r.method === 'session/resume'));
 });
 
+test('Grok diagnostics distinguish an interactive login from an unadvertised auth method without logging in', async t => {
+  for (const [auth, expected] of [['interactive', 'login_required'], ['none', 'unavailable']]) {
+    const c = await setup(t, { SEEKWING_GROK_FIXTURE_AUTH: auth });
+    const result = await c.call('doctor', {backend: 'grok'});
+    assert.equal(result.authentication.status, expected);
+    assert.equal(result.authentication.verified, false);
+    assert.equal(result.authentication.methodId, null);
+    assert.ok(!(await c.trace()).some(r => r.method === 'authenticate' || r.method === 'session/new'));
+  }
+});
+
+test('Grok honors CLI-managed API keys and keeps the cached login when both are advertised without a supplied key', async t => {
+  for (const [auth, expected] of [['native-key', 'xai.api_key'], ['key', 'cached_token']]) {
+    const c = await setup(t, { SEEKWING_GROK_FIXTURE_AUTH: auth, XAI_API_KEY: '', GROK_CODE_XAI_API_KEY: '' });
+    await c.call('inspect_models', { backend: 'grok', workspace: c.workspace });
+    const diag = await c.call('doctor', {backend: 'grok'});
+    assert.equal(diag.authentication.methodId, expected);
+    assert.equal(diag.authentication.status, 'advertised');
+    assert.deepEqual((await c.trace()).filter(r => r.method === 'authenticate').map(r => r.params.methodId), [expected]);
+  }
+});
+
+test('Grok worker does not inherit the DeepSeek provider key', async t => {
+  const c = await setup(t, { DEEPSEEK_API_KEY: 'fixture-deepseek-credential', XAI_API_KEY: 'fixture-grok-credential' });
+  await c.call('doctor', {backend: 'grok'});
+  const init = (await c.trace()).find(r => r.method === 'initialize');
+  assert.equal(init.hasDeepSeekKey, false);
+  assert.equal(init.hasXaiKey, true);
+});
+
+test('Grok review exposes older failed tools outside the last twenty and can retrieve their evidence', async t => {
+  const c = await setup(t);
+  const r = await c.call('start_task', {backend: 'grok', workspace:c.workspace, instruction:'EARLY_FAILURE'});
+  const done = await finished(c,r.runId);
+  assert.equal(done.toolCalls.length,20);
+  assert.equal(done.toolCallViewTruncated,true);
+  assert.equal(done.failedToolCallCount,1);
+  assert.deepEqual(done.failedToolCallOffsets,[1]);
+  assert.equal(done.toolCallOffset,11);
+  const head = await c.call('get_task',{runId:r.runId,toolCallOffset:0});
+  assert.equal(head.toolCalls[1].status,'failed');
+  assert.equal(head.nextToolCallOffset,20);
+  const tail = await c.call('get_task',{runId:r.runId,toolCallOffset:head.nextToolCallOffset});
+  assert.equal(tail.nextToolCallOffset,null);
+  assert.equal(new Set([...head.toolCalls,...tail.toolCalls].map(call=>call.toolCallId)).size,31);
+});
+
 test('only the selected backend is required; Grok defaults to background despite DeepSeek Desktop preference', async t => {
   const c = await setup(t, { SEEKWING_BACKEND: 'grok', SEEKWING_SESSION_MODE: 'desktop', SEEKWING_DSH_COMMAND: '/not-installed/dsh', SEEKWING_DSH_ARGS: '{invalid' });
   assert.equal((await c.call('doctor')).backend, 'grok');
@@ -114,6 +161,7 @@ for (const [name, env, selection, error] of [
   ['unsupported protocol', { SEEKWING_GROK_FIXTURE_PROTOCOL: '2' }, {}, /Unsupported Grok ACP protocol/],
   ['invalid model', {}, { modelValue: 'invalid' }, /Unknown model/],
   ['silently ignored model', { SEEKWING_GROK_FIXTURE_IGNORE_OPTION: '1' }, { modelValue: 'grok-other' }, /did not accept/],
+  ['model changed by subsequent effort', { SEEKWING_GROK_FIXTURE_RESET_MODEL: '1' }, { modelValue: 'grok-other', reasoningEffort:'low' }, /did not accept.*model/i],
 ]) test(`Grok fails before prompt for ${name}`, async t => {
   const c = await setup(t, env);
   const run = await c.call('start_task', { backend: 'grok', workspace: c.workspace, instruction: 'MUST_NOT_RUN', ...selection });

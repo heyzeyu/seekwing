@@ -83,6 +83,8 @@ pre { font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: a
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 22px 0; }
 .paging { display: flex; gap: 6px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; }
 .stream-section { margin-top: 26px; }
+.tool-paging { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.tool-paging button:first-child { color: var(--warning); background: var(--warning-bg); }
 .terminal { border: 1px solid #30333c; border-radius: 12px; overflow: hidden; background: #17191f; color: #d5d9e2; }
 .terminal-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #ffffff0d; color: #afb6c5; background: #1e2028; font-size: 11px; }
 .terminal-bar > span { display: inline-flex; align-items: center; gap: 7px; }

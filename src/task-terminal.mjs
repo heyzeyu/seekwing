@@ -63,7 +63,11 @@ export function createTerminal(document) {
     if (following) viewport.scrollTop = viewport.scrollHeight;
   };
   label();
-  return { element, update(task) {
+  return { element, update(task, { reset = false, fromStart = false } = {}) {
+    if (reset) {
+      entries.clear();
+      viewport.replaceChildren(empty);
+    }
     const status = { starting:'启动中', running:'执行中', needs_attention:'等待处理', cancelling:'取消中', completed:'已结束 · 待核验', incomplete:'未完成', failed:'失败', cancelled:'已取消', interrupted:'已中断' }[task.status] || task.status;
     const stateText = `${task.backend === 'grok' ? 'Grok' : 'DeepSeek'} CLI · ${status}`;
     if(state.textContent !== stateText)state.textContent = stateText;
@@ -109,7 +113,7 @@ export function createTerminal(document) {
     }
     if (!entries.size) empty.textContent = ['completed','failed','cancelled','incomplete','interrupted'].includes(task.status) ? '本轮没有可显示的 CLI 工具输出。' : '等待 CLI 返回命令和输出…';
     element.dataset.empty = String(!entries.size);
-    viewport.scrollTop = following ? viewport.scrollHeight : scroll;
+    viewport.scrollTop = fromStart ? 0 : following ? viewport.scrollHeight : scroll;
     label();
   } };
 }

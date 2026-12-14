@@ -98,6 +98,23 @@ test('Desktop MCP lifecycle uses native workspace/session, preserves mode on rep
   assert.equal((await conn.call('list_tasks')).tasks[0].sessionMode, 'desktop');
 });
 
+test('Desktop declines an unconfirmed model switch before prompt submission', async t => {
+  const f = await fixture(t);
+  const invoke = f.ctx.typertGateway.invoke;
+  f.ctx.typertGateway.invoke = async call => call.method === 'selectModel'
+    ? { selected: {provider:'deepseek-account', model:'deepseek-flash', reasoningEffort:'high'} }
+    : invoke(call);
+  const dispose = await startDesktopServer(f.ctx, path.join(f.root, 'desktop'));
+  t.after(dispose);
+  const conn = await connect(f.root);
+  t.after(conn.close);
+  const run = await conn.call('start_task', {workspace:f.workspace,instruction:'NO_PROMPT',sessionMode:'desktop',modelValue:'["deepseek-account","other"]'});
+  const result = await finished(conn,run.runId);
+  assert.equal(result.status,'failed');
+  assert.match(result.error,/did not accept the requested model/);
+  assert.equal(f.calls.some(call=>call.method === 'prompt'),false);
+});
+
 test('Desktop cancellation stops the owned turn and leaves the native session alive', async t => {
   const f = await fixture(t);
   const dispose = await startDesktopServer(f.ctx, path.join(f.root, 'desktop'));

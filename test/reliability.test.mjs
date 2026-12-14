@@ -66,6 +66,113 @@ async function fixture(t) {
   return { root, workspace, config };
 }
 
+test('stream bursts do not create one queued disk rewrite per chunk', async t => {
+  const f = await fixture(t);
+  const manager = new TaskManager(f.config);
+  await manager.init();
+  t.after(() => manager.shutdown());
+  const save = manager.store.save.bind(manager.store);
+  let count = 0;
+  manager.store.save = async task => {
+    count++;
+    if (task.output) await delay(3);
+    return save(task);
+  };
+  const run = await manager.start({workspace:f.workspace,instruction:'BURST',permissionMode:'read-only',timeoutSeconds:30});
+  const done = await manager.wait(run.runId,10);
+  assert.equal(done.status,'completed');
+  assert.equal((await manager.store.get(run.runId)).output,'X'.repeat(500));
+  t.diagnostic('Snapshot writes for 500 chunks: ' + count);
+  assert.ok(count < 80, 'writes for 500 chunks: ' + count);
+});
+
+test('late stream write failure cannot be hidden by a successful terminal snapshot', async t => {
+  const f = await fixture(t);
+  const manager = new TaskManager(f.config);
+  await manager.init();
+  t.after(() => manager.shutdown());
+  const save = manager.store.save.bind(manager.store);
+  let injected = false;
+  manager.store.save = async task => {
+    if (!injected && task.output) {
+      injected = true;
+      await delay(150);
+      throw new Error('stream snapshot failure');
+    }
+    return save(task);
+  };
+  const run = await manager.start({workspace:f.workspace,instruction:'BURST',permissionMode:'read-only',timeoutSeconds:30});
+  const done = await manager.wait(run.runId,5);
+  assert.equal(done.status,'failed');
+  assert.match(done.persistenceError,/stream snapshot failure/);
+  assert.equal((await manager.store.get(run.runId)).status,'failed');
+});
+
+test('shutdown waits for pending idempotency admission to settle without starting a worker', async t => {
+  const f = await fixture(t);
+  const manager = new TaskManager(f.config);
+  await manager.init();
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  t.after(async () => { gate.resolve(); await manager.shutdown(); });
+  const claim = manager.store.claimKey.bind(manager.store);
+  manager.store.claimKey = async (...args) => { entered.resolve(); await gate.promise; return claim(...args); };
+  const starting = manager.start({workspace:f.workspace,instruction:'HELLO',permissionMode:'read-only',timeoutSeconds:30,idempotencyKey:'pending'});
+  await entered.promise;
+  const stopping = manager.shutdown();
+  const returnedEarly = await Promise.race([stopping.then(() => true), delay(30,false)]);
+  gate.resolve();
+  const run = await starting;
+  await stopping;
+  assert.equal(returnedEarly,false);
+  const done = await manager.store.get(run.runId);
+  assert.equal(done.cancellation,'shutdown');
+  assert.equal(done.status,'cancelled');
+  assert.equal(done.sessionId,undefined);
+});
+
+test('a cancellation racing with decision persistence must not release an approval', async t => {
+  const f = await fixture(t);
+  const manager = new TaskManager(f.config);
+  await manager.init();
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  t.after(async () => { gate.resolve(); await manager.shutdown(); });
+  const run = await manager.start({workspace:f.workspace,instruction:'PERMISSION',permissionMode:'workspace-write',timeoutSeconds:30});
+  const pending = await manager.wait(run.runId,5);
+  const id = pending.pendingPermissions[0].id;
+  const job = manager.jobs.get(run.runId);
+  const deliver = job.permissions.get(id);
+  const responses = [];
+  job.permissions.set(id, response => { responses.push(response.outcome.outcome); deliver(response); });
+  const save = manager.store.save.bind(manager.store);
+  manager.store.save = async task => {
+    if (task.permissionDecisions.length) { started.resolve(); await gate.promise; }
+    return save(task);
+  };
+  const responding = manager.respond(run.runId,id,'yes').catch(error=>error);
+  await started.promise;
+  const cancelling = manager.cancel(run.runId);
+  gate.resolve();
+  await Promise.all([responding, cancelling]);
+  assert.deepEqual(responses,['cancelled']);
+  assert.deepEqual((await manager.store.get(run.runId)).permissionDecisions,[]);
+});
+
+test('cancellation takes precedence over simultaneous cross-process approval', async t => {
+  const f = await fixture(t);
+  const manager = new TaskManager(f.config);
+  await manager.init();
+  t.after(() => manager.shutdown());
+  const run = await manager.start({workspace:f.workspace,instruction:'PERMISSION',permissionMode:'workspace-write',timeoutSeconds:30});
+  const pending = await manager.wait(run.runId,5);
+  let controls = [{action:'permission',permissionId:pending.pendingPermissions[0].id,optionId:'yes'}, {action:'cancel'}];
+  manager.store.takeControls = async () => controls.splice(0);
+  await delay(400);
+  const done = await manager.wait(run.runId,4);
+  assert.equal(done.cancellation,'user');
+  assert.deepEqual(done.permissionDecisions,[]);
+  assert.doesNotMatch(done.output, /"optionId":"yes"/);
+});
+
 test('concurrent stale-lock recovery cannot remove a new live owner', async t => {
   const { config } = await fixture(t);
   const store = new Store(config);

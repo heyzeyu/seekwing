@@ -47,6 +47,34 @@ test('MCP discovery, actual completion, redaction, persisted context and idempot
   } finally { await next.close(); }
 });
 
+test('DeepSeek does not inherit Grok provider keys', async t => {
+  const c = await setup(t, {DEEPSEEK_API_KEY:'fixture-provider-deepseek',XAI_API_KEY:'fixture-provider-grok',GROK_CODE_XAI_API_KEY:'fixture-provider-legacy'});
+  const start = await c.call('start_task',{workspace:c.workspace,instruction:'CHECK_PROVIDER_ENV'});
+  const done = await finished(c,start.runId);
+  assert.deepEqual(JSON.parse(done.output),{deepseek:true,grok:false,legacyGrok:false});
+});
+
+test('DeepSeek refuses silently ignored model or effort without admitting the prompt', async t => {
+  const c = await setup(t);
+  for (const selection of [{modelValue:'["deepseek-official","unavailable"]'}, {reasoningEffort:'high'}]) {
+    const r = await c.call('start_task',{workspace:c.workspace,instruction:'MUST_NOT_RUN',...selection});
+    const done = await finished(c,r.runId);
+    assert.equal(done.status,'failed');
+    assert.match(done.error,/did not accept/);
+    const saved = JSON.parse(await readFile(path.join(c.state,'harness',done.sessionId+'.json'),'utf8'));
+    assert.equal(saved.turns,0);
+  }
+});
+
+test('unrelated ACP output is ignored and a permission for a different session is cancelled',async t=>{
+  const c = await setup(t);
+  const run = await c.call('start_task',{workspace:c.workspace,instruction:'OTHER_SESSION',permissionMode:'workspace-write'});
+  const done = await finished(c,run.runId);
+  assert.equal(done.status,'completed');
+  assert.equal(done.output,'cancelled');
+  assert.deepEqual(done.permissionDecisions,[]);
+});
+
 test('permission forwarding, read-only escalation refusal, and explicit workspace-write approval', async (t) => {
   const c = await setup(t);
   const first = await c.call('start_task', { workspace: c.workspace, instruction: 'PERMISSION' });

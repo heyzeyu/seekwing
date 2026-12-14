@@ -3,10 +3,22 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 export type Backend = 'deepseek' | 'grok';
 export type PermissionMode = 'read-only' | 'workspace-write';
 export type SessionMode = 'background' | 'desktop';
+
+// Strip the other backend's credentials even when both were passed to the
+// MCP host. Keep proxy, PATH and the selected CLI's own environment intact.
+export function workerEnv(env: NodeJS.ProcessEnv, backend: Backend): NodeJS.ProcessEnv {
+  const child = { ...env };
+  const omit = backend === 'deepseek'
+    ? ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'SEEKWING_GROK_ARGS']
+    : ['DEEPSEEK_API_KEY', 'SEEKWING_DSH_ARGS'];
+  for (const key of Object.keys(child)) if (omit.includes(key.toUpperCase())) delete child[key];
+  return child;
+}
+
 export interface Config {
   backend: Backend;
   command: string;

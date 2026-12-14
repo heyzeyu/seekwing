@@ -2,8 +2,22 @@ import { randomUUID } from 'node:crypto';
 import type { InitializeResponse, NewSessionResponse, ResumeSessionResponse } from '@agentclientprotocol/sdk';
 import { methods } from '@agentclientprotocol/sdk';
 import { AcpProcessWorker } from './acp-process.js';
-import { privateDir, requireCommand, VERSION, type Config } from './config.js';
+import { privateDir, requireCommand, VERSION, workerEnv, type Config } from './config.js';
 import { bounded } from './worker.js';
+
+// The CLI may own model credentials itself. Only use methods it advertised.
+// Preserve explicit XAI_API_KEY priority, then prefer an existing native login.
+function authentication(info: InitializeResponse, config: Config) {
+  const methods = new Set(info.authMethods?.map(method => method.id));
+  const key = methods.has('xai.api_key') ? 'xai.api_key' : null;
+  const methodId = key && config.env.XAI_API_KEY?.trim() ? key : methods.has('cached_token') ? 'cached_token' : key;
+  if (methodId) return { status: 'advertised', methodId, verified: false };
+  const interactive = methods.has('grok.com') || methods.has('oidc');
+  const guidance = interactive
+    ? 'Grok only advertised interactive login. No noninteractive authentication is available. Run grok login with the same GROK_HOME, then retry inspect_models. SeekWing will not open a browser.'
+    : 'Grok advertised no supported noninteractive authentication method. Check the CLI version, configured authentication policy and GROK_HOME.';
+  return { status: interactive ? 'login_required' : 'unavailable', methodId: null, verified: false, guidance };
+}
 
 /** Grok owns auth, tools and session storage. SeekWing never reads its credentials. */
 export class GrokWorker extends AcpProcessWorker {
@@ -19,7 +33,7 @@ export class GrokWorker extends AcpProcessWorker {
     return { command: this.config.grokCommand,
       // No shared leader: cancellation only owns this process and its descendants.
       args: [...this.config.grokArgs, '--sandbox', this.sandbox, '--permission-mode', 'default', 'agent', '--no-leader', 'stdio'],
-      env: { ...this.config.env, GROK_HOME: this.config.grokHome, GROK_SANDBOX: this.sandbox,
+      env: { ...workerEnv(this.config.env, 'grok'), GROK_HOME: this.config.grokHome, GROK_SANDBOX: this.sandbox,
         GROK_SANDBOX_AUTO_ALLOW_BASH: 'false', GROK_DISABLE_AUTOUPDATER: '1' } };
   }
 
@@ -36,10 +50,9 @@ export class GrokWorker extends AcpProcessWorker {
 
   async openSession(sessionId?: string): Promise<NewSessionResponse | ResumeSessionResponse> {
     if (!this.authenticated) {
-      const methodsAvailable = new Set(this.agentInfo?.authMethods?.map(method => method.id));
-      const methodId = this.config.env.XAI_API_KEY && methodsAvailable.has('xai.api_key') ? 'xai.api_key'
-        : methodsAvailable.has('cached_token') ? 'cached_token' : undefined;
-      if (!methodId) throw new Error('Grok has no noninteractive authentication method. Run grok login first, or configure a supported XAI_API_KEY.');
+      if (!this.agentInfo || this.stopped) throw new Error('Grok worker is not available.');
+      const { methodId, guidance } = authentication(this.agentInfo, this.config);
+      if (!methodId) throw new Error(guidance);
       await bounded(this.connection!.agent.request(methods.agent.authenticate, { methodId, _meta: { headless: true } }),
         this.config.startupTimeoutMs, 'Grok authentication timed out. Run grok login and retry.');
       this.authenticated = true;
@@ -54,15 +67,6 @@ export class GrokWorker extends AcpProcessWorker {
     }
     return result;
   }
-
-  async setOption(id: string, value: string) {
-    const result = await super.setOption(id, value);
-    const option = result.configOptions.find(option => option.id === id);
-    if (!option || !('currentValue' in option) || option.currentValue !== value) {
-      throw new Error(`Grok did not accept the requested ${id}; refusing to silently use another value.`);
-    }
-    return result;
-  }
 }
 
 export async function grokDoctor(config: Config) {
@@ -71,9 +75,11 @@ export async function grokDoctor(config: Config) {
   try {
     const protocol = await worker.start();
     await worker.stop();
+    const auth = authentication(protocol, config);
     return { version: VERSION, backend: 'grok', sessionMode: 'background', command: config.grokCommand,
       stateDir: config.stateDir, grokHome: config.grokHome, defaultRoute: { provider: 'grok-cli', model: config.grokModel ?? 'native-default' },
-      apiKeyPresent: Boolean(config.env.XAI_API_KEY), protocol, warnings: worker.stderr ? [worker.stderr] : [],
+      apiKeyPresent: Boolean(config.env.XAI_API_KEY?.trim()), authentication: auth, protocol,
+      warnings: [auth.guidance, worker.stderr].filter(Boolean),
       note: 'ACP handshake verified. Login, session sandbox and generation are checked when a task opens its session. Native history is stored in Grok home; this does not attach to an open TUI.' };
   } catch (error) {
     throw new Error(config.redact(`${String(error)}${worker.stderr ? '\nGrok stderr: ' + worker.stderr : ''}`));

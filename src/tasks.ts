@@ -14,8 +14,18 @@ interface Job {
   worker?: Worker;
   done: Promise<void>;
   writes: Promise<void>;
+  writeQueued?: boolean;
+  closing?: boolean;
   permissions: Map<string, (response: RequestPermissionResponse) => void>;
   forceTimer?: NodeJS.Timeout;
+}
+
+function checkedSelection(options: unknown, id: string, requested?: string): string | undefined {
+  const selected = Array.isArray(options) ? options.find(item => item?.id === id)?.currentValue : undefined;
+  if (requested !== undefined && selected !== requested) {
+    throw new Error(`The native session did not accept the requested ${id}. No prompt was sent. Check inspect_models for this backend and session mode.`);
+  }
+  return typeof selected === 'string' ? selected : undefined;
 }
 
 export class TaskManager {
@@ -28,9 +38,15 @@ export class TaskManager {
   async init(): Promise<void> { await this.store.init(); }
 
   private save(job: Job): Promise<void> {
-    if (!job.admitted) return job.writes;
+    if (!job.admitted || job.writeQueued) return job.writes;
+    // Store.save snapshots the current task when the write starts. During a
+    // burst keep at most one write in flight and one pending, without a timer.
+    job.writeQueued = true;
     // A single failed write must not poison every later attempt to record cleanup.
-    job.writes = job.writes.catch(() => {}).then(() => this.store.save(job.task));
+    job.writes = job.writes.catch(() => {}).then(() => {
+      job.writeQueued = false;
+      return this.store.save(job.task);
+    });
     void job.writes.catch((error) => {
       if (job.task.persistenceError) return;
       job.task.persistenceError = this.config.redact(String(error));
@@ -88,7 +104,12 @@ export class TaskManager {
     if (this.storageFailure) throw new Error('SeekWing task storage is unavailable. Restore storage and restart this MCP before starting another task. ' + this.storageFailure);
     // Reserve capacity before any asynchronous persistence so concurrent MCP calls cannot oversubscribe.
     if (this.jobs.size >= this.config.maxConcurrent) throw new Error('SeekWing concurrency limit reached. Wait for an active task to finish.');
-    const job: Job = { task, admitted: !input.idempotencyKey, done: Promise.resolve(), writes: Promise.resolve(), permissions: new Map() };
+    // Shutdown can start while an idempotency claim or a session lock is
+    // pending. Give it one stable promise covering admission AND execution.
+    let settle!: (execution?: Promise<void>) => void;
+    const done = new Promise<void>(resolve => { settle = resolve; });
+    let execution: Promise<void> | undefined;
+    const job: Job = { task, admitted: !input.idempotencyKey, done, writes: Promise.resolve(), permissions: new Map() };
     this.jobs.set(runId, job);
     let release: (() => Promise<void>) | undefined;
     try {
@@ -103,7 +124,7 @@ export class TaskManager {
       }
       if (parent?.sessionId) release = await this.store.lockSession(sessionLockKey(backend, parent.sessionId), runId);
       await this.save(job);
-      job.done = this.execute(job, release).catch((error) => {
+      execution = this.execute(job, release).catch((error) => {
         // Only disk/cleanup failures should reach here; keep stdout protocol-clean.
         process.stderr.write(this.config.redact(`SeekWing task ${runId}: ${String(error)}\n`));
       });
@@ -117,6 +138,8 @@ export class TaskManager {
       task.finishedAt = new Date().toISOString();
       try { await this.saveFinal(job); } finally { this.jobs.delete(runId); }
       throw error;
+    } finally {
+      settle(execution);
     }
   }
 
@@ -198,31 +221,44 @@ export class TaskManager {
 
   private async resolvePermission(job: Job, id: string, optionId: string): Promise<void> {
     const resolve = job.permissions.get(id);
-    if (!resolve) throw new Error('Permission request has already settled.');
-    const permission = job.task.pendingPermissions.find((item) => item.id === id)!;
+    const permission = job.task.pendingPermissions.find((item) => item.id === id);
+    if (!resolve || !permission || job.closing || job.task.cancellation) throw new Error('Permission request has already settled.');
     const option = permission.options.find((item) => item.optionId === optionId);
     if (!option || !['allow_once', 'reject_once'].includes(option.kind) || (option.kind === 'allow_once' && job.task.permissionMode === 'read-only')) throw new Error('Permission escalation is not allowed.');
-    job.permissions.delete(id);
+    // Stop duplicate decisions, but keep the callback cancellable until the
+    // decision is durable. Cancellation wins if it arrives during this write.
     job.task.pendingPermissions = job.task.pendingPermissions.filter((item) => item.id !== id);
     job.task.permissionDecisions.push({ id, optionId, at: new Date().toISOString() });
     if (!job.task.pendingPermissions.length && !job.task.cancellation) job.task.status = 'running';
     await this.save(job);
+    if (!job.permissions.delete(id)) throw new Error('Permission request was cancelled before delivery.');
     resolve({ outcome: { outcome: 'selected', optionId } });
   }
 
+  private cancelPermissions(job: Job): void {
+    job.task.permissionDecisions = job.task.permissionDecisions.filter(item => !job.permissions.has(item.id));
+    for (const resolve of job.permissions.values()) resolve({ outcome: { outcome: 'cancelled' } });
+    job.permissions.clear();
+    job.task.pendingPermissions = [];
+  }
+
   private permission(job: Job, request: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-    if (job.task.cancellation) return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+    if (job.closing || job.task.cancellation || !job.task.sessionId || request.sessionId !== job.task.sessionId ||
+        !['running', 'needs_attention'].includes(job.task.status)) {
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+    }
     const id = randomUUID();
     const promise = new Promise<RequestPermissionResponse>((resolve) => { job.permissions.set(id, resolve); });
     const callId = request.toolCall.toolCallId;
     job.task.pendingPermissions.push({ id, toolCall: { ...job.task.toolCalls[callId], ...request.toolCall },
       options: request.options, requestedAt: new Date().toISOString() });
     job.task.status = 'needs_attention';
-    void this.save(job).catch(() => {});
+    void this.save(job);
     return promise;
   }
 
   private update(job: Job, notification: SessionNotification): void {
+    if (job.closing || !job.task.sessionId || notification.sessionId !== job.task.sessionId) return;
     const update = notification.update;
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
@@ -253,18 +289,16 @@ export class TaskManager {
       case 'usage_update': job.task.usage = update; break;
       // Thought chunks are deliberately neither retained nor returned.
     }
-    if (update.sessionUpdate !== 'agent_thought_chunk') void this.save(job).catch(() => {});
+    if (update.sessionUpdate !== 'agent_thought_chunk') void this.save(job);
   }
 
   private async cancelJob(job: Job, reason: NonNullable<Task['cancellation']>): Promise<void> {
-    if (terminal(job.task.status) || job.task.cancellation) return;
+    if (job.closing || terminal(job.task.status) || job.task.cancellation) return;
     job.task.cancellation = reason;
     job.task.status = 'cancelling';
-    for (const resolve of job.permissions.values()) resolve({ outcome: { outcome: 'cancelled' } });
-    job.permissions.clear();
-    job.task.pendingPermissions = [];
+    this.cancelPermissions(job);
     // Install the stop deadline and send cancellation even when persistence itself is broken.
-    job.forceTimer = setTimeout(() => { void job.worker?.stop().catch(() => {}); }, this.config.cancelGraceMs);
+    if (job.worker) job.forceTimer = setTimeout(() => { void job.worker?.stop().catch(() => {}); }, this.config.cancelGraceMs);
     await Promise.all([this.save(job), job.worker?.cancel()]);
   }
 
@@ -272,10 +306,10 @@ export class TaskManager {
     const task = job.task;
     const worker = job.worker = createWorker(this.config, task.backend ?? 'deepseek', task.sessionMode ?? 'background',
       task.runId, task.workspace, task.permissionMode, (update) => this.update(job, update), (request) => this.permission(job, request), (message) => {
-        if (task.desktopAttention === message) return;
+        if (job.closing || task.desktopAttention === message) return;
         task.desktopAttention = message;
         if (!task.cancellation) task.status = message ? 'needs_attention' : 'running';
-        void this.save(job).catch(() => {});
+        void this.save(job);
       });
     const timeout = setTimeout(() => { void this.cancelJob(job, 'timeout').catch(() => {}); }, task.timeoutSeconds * 1_000);
     let readingControls = false;
@@ -283,9 +317,11 @@ export class TaskManager {
       if (readingControls) return;
       readingControls = true;
       void this.store.takeControls(task.runId).then(async (messages) => {
-        for (const message of messages as { action?: string; permissionId: string; optionId: string }[]) {
-          if (message.action === 'cancel') await this.cancelJob(job, 'user');
-          if (message.action === 'permission') await this.resolvePermission(job, message.permissionId, message.optionId).catch(() => {});
+        const batch = messages as { action?: string; permissionId: string; optionId: string }[];
+        // Control files use random names. Their directory order is not causal.
+        if (batch.some(message => message?.action === 'cancel')) return this.cancelJob(job, 'user');
+        for (const message of batch) {
+          if (message?.action === 'permission') await this.resolvePermission(job, message.permissionId, message.optionId).catch(() => {});
         }
       }).catch(() => {}).finally(() => { readingControls = false; });
     }, 250);
@@ -295,18 +331,28 @@ export class TaskManager {
       await worker.start();
       if (task.cancellation) throw new Error('Task cancelled during startup.');
       const session = await worker.openSession(task.sessionId);
+      if (!worker.sessionId || (task.sessionId && worker.sessionId !== task.sessionId)) {
+        throw new Error('The native session identity was not confirmed. No prompt was sent.');
+      }
       task.sessionId = worker.sessionId;
       task.configOptions = session.configOptions;
       if (!release) release = await this.store.lockSession(sessionLockKey(task.backend ?? 'deepseek', task.sessionId!), task.runId);
       await this.save(job);
-      if (task.modelValue !== undefined) task.configOptions = (await worker.setOption('model', task.modelValue)).configOptions;
-      if (task.reasoningEffort !== undefined) task.configOptions = (await worker.setOption('reasoning_effort', task.reasoningEffort)).configOptions;
-      const options = task.configOptions as { id: string; currentValue?: string }[] | undefined;
-      task.modelValue = options?.find((option) => option.id === 'model')?.currentValue ?? task.modelValue;
-      task.reasoningEffort = options?.find((option) => option.id === 'reasoning_effort')?.currentValue ?? task.reasoningEffort;
+      for (const [id, value] of [['model', task.modelValue], ['reasoning_effort', task.reasoningEffort]] as const) {
+        if (value === undefined) continue;
+        if (task.cancellation) throw new Error('Task cancelled before model configuration.');
+        task.configOptions = (await worker.setOption(id, value)).configOptions;
+        checkedSelection(task.configOptions, id, value);
+      }
+      // Some backends reset the model while changing the reasoning effort.
+      task.modelValue = checkedSelection(task.configOptions, 'model', task.modelValue);
+      task.reasoningEffort = checkedSelection(task.configOptions, 'reasoning_effort', task.reasoningEffort);
       if (task.cancellation) throw new Error('Task cancelled before prompt admission.');
       task.status = 'running';
       await this.save(job);
+      if (task.cancellation) throw new Error('Task cancelled before prompt admission.');
+      checkedSelection(task.configOptions, 'model', task.modelValue);
+      checkedSelection(task.configOptions, 'reasoning_effort', task.reasoningEffort);
       const prompt = [task.instruction, task.acceptance && `Acceptance criteria:\n${task.acceptance}`,
         `Working directory: ${task.workspace}\nPermission mode: ${task.permissionMode}. Stay within the assigned scope. Report changed files, checks actually run and any unresolved limitations.`].filter(Boolean).join('\n\n');
       const result = await worker.prompt(prompt);
@@ -315,12 +361,11 @@ export class TaskManager {
     } catch (error) {
       if (!task.cancellation) task.error = this.config.redact(String(error));
     } finally {
+      job.closing = true;
       clearTimeout(timeout);
       clearInterval(controls);
       if (job.forceTimer) clearTimeout(job.forceTimer);
-      for (const resolve of job.permissions.values()) resolve({ outcome: { outcome: 'cancelled' } });
-      job.permissions.clear();
-      task.pendingPermissions = [];
+      this.cancelPermissions(job);
       delete task.desktopAttention;
       try {
         await worker.stop();
@@ -332,12 +377,15 @@ export class TaskManager {
           task.cleanupError = worker.cleanupWarning;
           if (outcome === 'completed') outcome = 'incomplete';
         }
-        if (task.persistenceError) outcome = 'failed';
       } catch (error) {
         outcome = 'interrupted';
         task.cleanupError = this.config.redact(String(error));
       }
       task.stderr = worker.stderr || undefined;
+      // Settle the last stream write before exposing a terminal state. A failed
+      // trailing snapshot must not be hidden by a successful final write.
+      await job.writes.catch(() => {});
+      if (task.persistenceError && outcome !== 'interrupted') outcome = 'failed';
       await release?.().catch((error) => { task.cleanupError = String(error); outcome = 'interrupted'; });
       task.status = outcome;
       task.finishedAt = new Date().toISOString();

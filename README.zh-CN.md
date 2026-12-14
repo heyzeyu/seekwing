@@ -8,7 +8,9 @@
 
 Seek 来自 DeepSeek，Wing 代表搭档和僚机。插件采用 **MCP 服务 + 委派复核 Skill**，支持独立后台 ACP 和 Harness 桌面会话两种执行方式。终端命令用于启动 MCP、安装桌面伴随插件和诊断连接。
 
-**v0.5.0 打磨任务界面**：更清晰的留白与信息层级，支持浅色/深色和窄面板，长回复可展开阅读。后台刷新保留控件、折叠状态及未变内容，让阅读和实时执行更连贯。[界面说明与验证](docs/task-visibility.zh-CN.md#v050-界面与阅读体验打磨)。
+**v0.5.1** 在派发前核对模型和推理档位，隔离两个后端的密钥变量。取消任务时会撤回尚未发出的审批选择。连续输出会合并写入。任务结束后，卡片支持定位失败的工具调用和翻页核查。
+
+**v0.5.0** 支持浅色、深色、窄面板及长回复展开。[界面说明与验证](docs/task-visibility.zh-CN.md#v050-界面与阅读体验打磨)。
 
 **v0.4.4 增加终端式实时执行流**：命令和工具输出在同一个控制台持续追加或更新，支持暂停/恢复跟随。活动卡片每 0.5 秒同步本地 ACP 事件，显示 CLI 实际发出的内容；尚不镜像完整原生 TUI，也不模拟逐字输出。
 
@@ -76,6 +78,10 @@ macOS 优先使用真正的 Desktop 内置 CLI，避免误用同名的 SSH 脚�
 node ./dist/seekwing.mjs doctor --backend grok
 ```
 
+查看结果里的 `authentication.status`。当值为 `advertised` 时，CLI 提供了后台认证方式，凭据是否有效仍待验证。值为 `login_required` 时，CLI 仅提供交互登录，请使用同一个 Grok 主目录执行 `grok login`。值为 `unavailable` 时，请核对版本和账号策略。诊断不会主动登录或打开浏览器。可用 `inspect_models` 验证会话能否建立，无需发送提示词。
+
+如果显式设置了 `XAI_API_KEY` 且 CLI 提供 `xai.api_key`，SeekWing 会优先使用它。其余情况下会优先使用 `cached_token`，其次使用 CLI 提供的自管密钥。认证失败时停止。启动后台进程时会移除另一后端的已知密钥变量和启动参数，这项过滤仅覆盖已知的两组凭据。
+
 对 Codex 说“用 SeekWing 让 Grok 修这个问题，你审核并跑测试”，或给 `start_task`、`inspect_models`、`doctor` 设置 `"backend": "grok"`。模型必须取自同后端的 `inspect_models`；例如本机实测的 `grok-4.7-build-fast`，不要传 DeepSeek 的供应商/模型组合值。`SEEKWING_BACKEND=grok` 可改变新任务默认后端。
 
 Grok 使用独立的 `grok agent --no-leader stdio` 进程，复用原生登录和 `~/.grok` 历史。完成后可在对应目录执行 `grok --resume <sessionId>` 继续原会话。不要同时从 TUI 和 SeekWing 操作同一个会话；目前不连接正在打开的 TUI，也不提供 Grok 的 `desktop` 模式。DeepSeek 的全局桌面偏好不会影响 Grok。
@@ -128,7 +134,7 @@ Skill 会明确工作区、允许范围和验收标准。分析默认只读；�
 | `doctor` | 检查所选模式的 ACP 或桌面伴随插件握手，不调用模型。 |
 | `inspect_models` | 读取所选模式的模型和推理选项；桌面模式不创建空会话。 |
 | `start_task` | 创建任务并返回 ID；默认只读、600 秒截止时间。 |
-| `get_task` | 读取分页输出、进度、权限请求和最近的工具证据。 |
+| `get_task` | 读取进度和权限请求。文字输出与工具记录可以分别翻页。 |
 | `wait_task` | 单次最多等 30 秒；等待超时不会取消任务。 |
 | `reply_task` | 继续已结束任务的原会话，保留工作区和权限。 |
 | `cancel_task` | 取消并等待工作进程停止；不回滚文件。 |
@@ -156,6 +162,12 @@ Skill 会明确工作区、允许范围和验收标准。分析默认只读；�
 用户取消刚好遇到原生已完成响应时，保留真实的 `completed/end_turn`，并记录取消请求；超过任务截止时间仍标记失败。
 
 `completed` 表示原生代理轮次结束且 SeekWing 已完成清理；桌面会话仍保留，**仍需 Codex 核对验收标准**。输出上限停止标为 `incomplete`，模型或连接错误标为 `failed`。已完成的一轮也可能有失败的工具调用，需要复核。服务中断后不会自动重放指令，应先检查是否已经修改了文件。
+
+### 复核工具调用
+
+任务结束后，点击卡片里的「定位失败」可直接查看失败的步骤。多次点击可逐个查看。「上一组」和「下一组」只切换工具记录，文字回复保留当前页。
+
+`get_task` 默认返回最近 20 条工具记录。传入 `toolCallOffset: 0` 可从头查看，再按 `nextToolCallOffset` 连续读取，直到返回空值。也可以直接使用 `failedToolCallOffsets` 中的位置查看失败记录。单个任务最多保留 100 条工具调用，`toolCallsTruncated` 为真时部分旧记录已被淘汰，`failedToolCallCount` 只统计保留的失败项。执行中的任务可能改变条目位置。
 
 ## 权限与数据
 
@@ -193,7 +205,7 @@ DeepSeek 后台模式设置 `DSH_PERMISSION_MODE` 和最后一层原生配置；
 | `SEEKWING_GROK_ARGS` | 可信启动前缀参数 JSON 数组，默认 `[]`。 |
 | `SEEKWING_GROK_HOME` | 原生 Grok Home：`GROK_HOME` 或 `~/.grok`；复用原生登录与历史。 |
 | `SEEKWING_GROK_MODEL` | 可选默认模型；未设定时使用 Grok 原生选择，与 DeepSeek 路由无关。 |
-| `XAI_API_KEY` | 可选；仅在 Grok 宣告支持该认证方式时使用，否则使用原生缓存登录。 |
+| `XAI_API_KEY` | 可选。仅在 Grok 提供密钥认证时使用。 |
 | `SEEKWING_DSH_COMMAND` | 官方 CLI 绝对路径；macOS 优先内置 CLI，再查 `PATH`。 |
 | `SEEKWING_DSH_ARGS` | 可信启动参数前缀的 JSON 数组，默认 `[]`；任务通过 ACP 传输，不拼接 shell 命令。 |
 | `SEEKWING_STATE_DIR` | 上述平台状态目录。 |
@@ -221,7 +233,7 @@ npm test
 npm pack --dry-run
 ```
 
-84 项确定性测试使用独立的 DeepSeek/Grok ACP 模拟器和桌面 Host 适配器，覆盖双模式完成、桌面认证/会话隔离/取消/拒绝回退，以及生命周期、续聊、幂等、权限、会话锁、跨进程取消与权限拒绝、截止时间、输出截断、脱敏、工作区边界和崩溃恢复。Grok 回归额外覆盖非交互认证、精确模型选择、后端隔离、旧历史兼容、沙箱不匹配时拒绝发送任务和跨进程取消，不需要模型密钥。
+回归测试使用独立的 DeepSeek/Grok ACP 模拟器和桌面 Host 适配器，覆盖双模式完成、桌面认证/会话隔离/取消/拒绝回退，以及生命周期、续聊、幂等、权限、会话锁、跨进程取消与权限拒绝、截止时间、输出截断、脱敏、工作区边界和崩溃恢复。Grok 回归额外覆盖非交互认证、精确模型选择、后端隔离、旧历史兼容、沙箱不匹配时拒绝发送任务和跨进程取消，不需要模型密钥。
 
 可选实测**会调用真实 DeepSeek 或 Grok，消耗对应额度**，只修改自动生成的临时工作区，并独立重跑示例测试：
 

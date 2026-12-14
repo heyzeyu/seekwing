@@ -8,7 +8,9 @@
 
 SeekWing lets Codex assign scoped work to DeepSeek Harness or Grok, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
 
-**v0.5.0 refines the task experience:** quieter typography and spacing, a focused reply area, light/dark themes, responsive panels, and expandable long replies. Background updates retain controls, disclosures and unchanged content, keeping the interface steady while the CLI works. [UI behavior and verification](docs/task-visibility.zh-CN.md#v050-界面与阅读体验打磨).
+**v0.5.1** checks the selected model and reasoning effort before submitting a prompt. It isolates the two providers' API key variables, gives cancellation priority over unsent permissions and coalesces streaming writes. Finished task cards support navigating to failed calls and paging through retained tool evidence.
+
+**v0.5.0** added light and dark themes, responsive panels and expandable long replies. [UI behavior and verification](docs/task-visibility.zh-CN.md#v050-界面与阅读体验打磨).
 
 **v0.4.4 adds a terminal-style live view:** commands and tool output grow in a shared console, with stable output nodes and pause/resume following. Active cards sync local ACP evidence every 0.5 seconds. This displays events emitted by the CLI; it does not mirror its full native TUI or simulate token streaming.
 
@@ -76,6 +78,10 @@ Install the official CLI and run `grok login`, then:
 node ./dist/seekwing.mjs doctor --backend grok
 ```
 
+Check `authentication.status` in the result. `advertised` means the CLI offered a background method. `login_required` means it offered interactive login only. Run `grok login` using the same Grok home. For `unavailable`, check the CLI version and account policy. SeekWing sends no authentication request and opens no browser during this check. Use `inspect_models` to verify session setup without sending a prompt.
+
+An explicit `XAI_API_KEY` takes precedence when the CLI offers `xai.api_key`. Otherwise SeekWing prefers `cached_token`, then an advertised CLI-managed `xai.api_key`. A failed authentication ends setup. The two workers omit the other provider's API key variables and launch arguments from their child environments. This filtering covers the documented provider keys only.
+
 Select `"backend": "grok"` in `start_task`, `inspect_models` and `doctor`, or ask Codex to delegate to Grok through SeekWing. Set `SEEKWING_BACKEND=grok` to change the default for new tasks. Model values must come from the same backend's catalog, for example the tested `grok-4.7-build-fast`; DeepSeek's opaque provider/model values are not Grok model IDs.
 
 Grok runs as an owned `grok agent --no-leader stdio` process using native login and history in `~/.grok`. After completion, run `grok --resume <sessionId>` in the task workspace to continue it manually. Do not operate the same session simultaneously from the TUI and SeekWing. This adapter does not attach to a running TUI or support Grok `desktop` mode. A DeepSeek Desktop default does not affect Grok tasks.
@@ -128,7 +134,7 @@ The skill makes scope and acceptance criteria explicit. Default tasks are read-o
 | `doctor` | Check the selected background ACP or Desktop companion handshake without generation. |
 | `inspect_models` | Read runtime-specific model/reasoning options; Desktop creates no empty session. |
 | `start_task` | Start a task and return its run ID; defaults to read-only and a 600-second deadline. |
-| `get_task` | Read paginated output, progress, permissions and recent tool evidence. |
+| `get_task` | Read output, progress, permissions and independently paged tool evidence. |
 | `wait_task` | Wait up to 30 seconds for completion or attention; timeout leaves the task running. |
 | `reply_task` | Resume a finished run's session, preserving workspace and permission mode. |
 | `cancel_task` | Cancel and wait for the owned worker to stop; does not undo edits. |
@@ -164,6 +170,12 @@ Task records retain the original delegating `origin`, this turn's `submittedBy`,
 `list_tasks` defaults to `scope: auto`: current-chat origin when known, otherwise an explicitly labeled all-local listing. `scope: current` returns no claimed tasks if identity is missing; `scope: all` also includes legacy/unidentified runs. Replies preserve origin and record the current submitter separately.
 
 Task tools return a self-contained MCP Apps card for compatible hosts, with status, read-only refresh, paginated output and tool evidence. Active visible cards refresh every second, pause when hidden and stop on errors or completion. Text/structured results remain the fallback. No permission grants, extra model calls, public deployment or native Codex chats are performed by the card. A separate Codex supervisor chat is an optional host workflow documented in the skill, not an external native-agent registration API.
+
+### Review tool failures
+
+After a task ends, use the card's failure button to jump to the failed step. Repeated clicks cycle through retained failures. The two navigation buttons page through tool records independently of the text reply.
+
+`get_task` shows the latest 20 calls by default. Use `toolCallOffset: 0` for the first page and continue with `nextToolCallOffset` until it is null. To inspect a failure directly, pass an offset from `failedToolCallOffsets`. The record keeps up to 100 calls. When `toolCallsTruncated` is true, earlier evidence is unavailable. `failedToolCallCount` counts retained failures only. Active tasks may change the offsets.
 
 ## Permissions and data
 
@@ -203,7 +215,7 @@ History listing reads at most eight records concurrently and retains only the re
 | `SEEKWING_GROK_ARGS` | Trusted launcher prefix arguments as a JSON array, default `[]`. |
 | `SEEKWING_GROK_HOME` | `GROK_HOME` or `~/.grok`; uses native login and history. |
 | `SEEKWING_GROK_MODEL` | Optional default model; otherwise Grok's native selection. Independent of DeepSeek routing. |
-| `XAI_API_KEY` | Optional; used only if Grok advertises API-key auth, otherwise native cached login. |
+| `XAI_API_KEY` | Optional. Used only when Grok advertises API-key authentication. |
 | `SEEKWING_DSH_COMMAND` | Absolute official CLI; macOS Desktop first, then `PATH`. |
 | `SEEKWING_DSH_ARGS` | JSON array of trusted launcher prefix arguments, default `[]`. Task text goes over ACP, never through shell interpolation. |
 | `SEEKWING_STATE_DIR` | Platform state directory above. |
@@ -231,7 +243,7 @@ npm test
 npm pack --dry-run
 ```
 
-84 deterministic tests use independent DeepSeek/Grok ACP wire fixtures and a native Host adapter, covering both modes, loopback authentication, session ownership, cancellation and explicit failure without fallback. They cover completion, durable follow-up, idempotency, permission forwarding, session locks, cross-process cancellation and permission rejection, deadlines, output caps, redaction, workspace-root validation and crash recovery. Grok coverage includes noninteractive auth, exact model selection, backend isolation, legacy history, refusing prompts under an unexpected sandbox, and cross-process cancellation. No provider credentials are needed.
+The regression tests use independent DeepSeek/Grok ACP wire fixtures and a native Host adapter, covering both modes, loopback authentication, session ownership, cancellation and explicit failure without fallback. They cover completion, durable follow-up, idempotency, permission forwarding, session locks, cross-process cancellation and permission rejection, deadlines, output caps, redaction, workspace-root validation and crash recovery. Grok coverage includes noninteractive auth, exact model selection, backend isolation, legacy history, refusing prompts under an unexpected sandbox, and cross-process cancellation. No provider credentials are needed.
 
 The opt-in smoke test **calls DeepSeek or Grok and consumes normal provider usage**. It edits only its generated scratch workspace and independently reruns the example test:
 

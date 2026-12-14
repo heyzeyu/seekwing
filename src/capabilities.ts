@@ -9,7 +9,7 @@ export async function backendCapabilities(config: Config) {
     const grok = backend === 'grok';
     return {
       backend, default: config.backend === backend, commandAvailable, setupError,
-      availabilityMeaning: 'Executable discovery only. Use doctor for handshake; login and generation require a task. Desktop companion readiness is separate.',
+      availabilityMeaning: 'Executable discovery only. Use doctor for handshake and inspect_models for the background session catalog. Neither tests generation. Desktop companion readiness is separate.',
       sessionModes: grok ? ['background'] : ['background', 'desktop'],
       permissionModes: ['read-only', 'workspace-write'],
       promptContentTypes: ['text'], imageInput: false, audioInput: false,

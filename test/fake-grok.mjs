@@ -23,7 +23,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
   const message = JSON.parse(line);
   try {
     if (process.env.SEEKWING_GROK_FIXTURE_TRACE) await appendFile(process.env.SEEKWING_GROK_FIXTURE_TRACE,
-      JSON.stringify({ method: message.method, params: message.params, result: message.result, argv: process.argv.slice(2), sandbox: process.env.GROK_SANDBOX, autoBash: process.env.GROK_SANDBOX_AUTO_ALLOW_BASH }) + '\n');
+      JSON.stringify({ method: message.method, params: message.params, result: message.result, argv: process.argv.slice(2), sandbox: process.env.GROK_SANDBOX, autoBash: process.env.GROK_SANDBOX_AUTO_ALLOW_BASH,
+        hasDeepSeekKey: !!process.env.DEEPSEEK_API_KEY, hasXaiKey: !!process.env.XAI_API_KEY }) + '\n');
     if (message.id === 'permission' && !message.method) {
       permission = undefined;
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(message.result) } });
@@ -34,6 +35,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
         result(message.id, { protocolVersion: Number(process.env.SEEKWING_GROK_FIXTURE_PROTOCOL || 1), agentInfo: null,
           agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } },
           authMethods: (process.env.SEEKWING_GROK_FIXTURE_AUTH === 'interactive' ? ['grok.com']
+            : process.env.SEEKWING_GROK_FIXTURE_AUTH === 'native-key' ? ['xai.api_key']
+            : process.env.SEEKWING_GROK_FIXTURE_AUTH === 'none' ? []
             : process.env.SEEKWING_GROK_FIXTURE_AUTH === 'key' ? ['cached_token', 'xai.api_key'] : ['cached_token', 'grok.com']).map(id => ({ id, name: id })) }); break;
       case 'authenticate':
         if (process.env.SEEKWING_GROK_FIXTURE_AUTH === 'fail') { fail(message.id, 'Run grok login; ' + process.env.XAI_API_KEY); break; }
@@ -53,6 +56,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const { configId, value } = message.params;
         if (!options().find(o => o.id === configId)?.options.some(o => o.value === value)) { fail(message.id, 'Unknown model/reasoning option'); break; }
         if (!process.env.SEEKWING_GROK_FIXTURE_IGNORE_OPTION) state[configId === 'model' ? 'model' : 'effort'] = value;
+        if (process.env.SEEKWING_GROK_FIXTURE_RESET_MODEL && configId === 'reasoning_effort') state.model = 'grok-test';
         await save(); result(message.id, { configOptions: options() }); break;
       }
       case 'session/prompt': {
@@ -60,6 +64,9 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const text = message.params.prompt[0].text;
         state.turns++; await save(); hanging = text.includes('HANG');
         update({ sessionUpdate: 'tool_call', toolCallId: 'grok-call', title: 'fixture', status: 'in_progress', rawInput: { cwd: state.cwd } });
+        if (text.includes('EARLY_FAILURE')) for (let i=0;i<30;i++) {
+          update({sessionUpdate:'tool_call',toolCallId:'step-'+i,title:'step '+i,status:i===0?'failed':'completed'});
+        }
         if (text.includes('PERMISSION')) {
           permission = 'permission';
           send({ id: permission, method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId: 'grok-call' }, options: [

@@ -6,13 +6,15 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { connect, finished } from './helpers.mjs';
+import { connect, finished, repo } from './helpers.mjs';
 
 const { chromium } = await import(process.env.SEEKWING_PLAYWRIGHT_MODULE
   ? pathToFileURL(process.env.SEEKWING_PLAYWRIGHT_MODULE).href : 'playwright');
 const root = await mkdtemp(path.join(tmpdir(), 'seekwing-ui-'));
 const workspace = path.join(root, 'workspace'); await mkdir(workspace);
-const c = await connect(path.join(root, 'state'), { extraEnv: { CODEX_THREAD_ID: 'ui-fixture-chat' } });
+const c = await connect(path.join(root, 'state'), { extraEnv: { CODEX_THREAD_ID: 'ui-fixture-chat', SEEKWING_BACKEND: 'deepseek',
+  SEEKWING_SESSION_MODE: 'background', SEEKWING_GROK_COMMAND: process.execPath, SEEKWING_GROK_HOME: path.join(root, 'grok'),
+  SEEKWING_GROK_ARGS: JSON.stringify([path.join(repo,'test/fake-grok.mjs')]) } });
 let browser;
 try {
   const run = await c.call('start_task', { title: '界面测试 <img src=x onerror="window.injected=1">', workspace, instruction: 'SLOW' });
@@ -64,7 +66,20 @@ try {
   await frame.getByRole('button', { name: '回到开头', exact: true }).waitFor();
   assert.match(await frame.locator('.badge').innerText(), /待核验/);
   assert.equal(await frame.locator('#error').innerText(), '');
+  const review = await c.call('start_task', { backend:'grok', title:'复核早期失败的工具调用', workspace, instruction:'EARLY_FAILURE' });
+  await finished(c, review.runId);
+  await send(await c.client.callTool({ name:'get_task', arguments:{ runId:review.runId } }));
+  await frame.getByText('已保存的记录中有 1 次工具调用失败', { exact: true }).waitFor();
+  await frame.getByText(/此页仅显示 20 条记录/).waitFor();
+  await frame.getByRole('button',{name:'定位失败',exact:true}).click();
+  await frame.locator('.terminal-entry[data-status="failed"]').waitFor();
+  assert.match(await frame.locator('.terminal-tool').first().innerText(), /执行失败.*step 0/);
+  assert.equal(await frame.locator('.terminal-viewport').evaluate(element=>element.scrollTop),0);
+  await frame.getByRole('button',{name:'下一组',exact:true}).click();
+  await frame.getByText(/此页仅显示 10 条记录/).waitFor();
+  await frame.getByRole('button',{name:'定位失败',exact:true}).click();
+  await frame.locator('.terminal-entry[data-status="failed"]').waitFor();
   if(process.env.SEEKWING_UI_SCREENSHOT) await page.screenshot({ path: process.env.SEEKWING_UI_SCREENSHOT });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ['MCP resource and bridge handshake', 'attribution', 'escaped untrusted text', 'read-only details', 'automatic terminal refresh', 'return to list', 'output pagination', 'review label'], calls: called.length, nativeModelCalls: 0 }));
+  console.log(JSON.stringify({ passed: true, checks: ['MCP resource and bridge handshake', 'attribution', 'escaped untrusted text', 'read-only details', 'automatic terminal refresh', 'return to list', 'output pagination', 'review label', 'retained failure and tool page notices'], calls: called.length, nativeModelCalls: 0 }));
 } finally { await browser?.close(); await c.close(); await rm(root, { recursive: true, force: true }); }
