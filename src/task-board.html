@@ -10,7 +10,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><img class="mark" src="SEEKWING_LOGO" alt="" width="38" height="38"><div><h1>SeekWing</h1><span class="version">v0.5.1</span><div class="sub">委派执行 · Codex 核验</div></div></div>
+  <div class="brand"><img class="mark" src="SEEKWING_LOGO" alt="" width="38" height="38"><div><h1>SeekWing</h1><span class="version">v0.6.0</span><div class="sub">委派执行 · Codex 核验</div></div></div>
   <div class="actions"><button id="back" hidden>任务列表</button><button id="refresh" disabled>刷新</button><label class="auto-control"><input id="auto" type="checkbox" checked>实时同步</label></div>
 </header>
 <p id="scope" class="muted" hidden></p><div id="error" role="alert"></div>
@@ -157,7 +157,7 @@
   };
   if(typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(document.body);
   if(window.parent===window){error(new Error('此卡片需要支持 MCP Apps 的宿主。仍可通过 SeekWing 工具查询任务。'));return;}
-  request('ui/initialize',{appInfo:{name:'seekwing-task-board',version:'0.5.1'},appCapabilities:{},protocolVersion:'2026-01-26'})
+  request('ui/initialize',{appInfo:{name:'seekwing-task-board',version:'0.6.0'},appCapabilities:{},protocolVersion:'2026-01-26'})
     .then(result=>{
       hostContext(result?.hostContext);
       toolName=result?.hostContext?.toolInfo?.tool?.name;

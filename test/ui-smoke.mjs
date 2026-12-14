@@ -14,7 +14,9 @@ const root = await mkdtemp(path.join(tmpdir(), 'seekwing-ui-'));
 const workspace = path.join(root, 'workspace'); await mkdir(workspace);
 const c = await connect(path.join(root, 'state'), { extraEnv: { CODEX_THREAD_ID: 'ui-fixture-chat', SEEKWING_BACKEND: 'deepseek',
   SEEKWING_SESSION_MODE: 'background', SEEKWING_GROK_COMMAND: process.execPath, SEEKWING_GROK_HOME: path.join(root, 'grok'),
-  SEEKWING_GROK_ARGS: JSON.stringify([path.join(repo,'test/fake-grok.mjs')]) } });
+  SEEKWING_GROK_ARGS: JSON.stringify([path.join(repo,'test/fake-grok.mjs')]),
+  SEEKWING_AGY_COMMAND: path.join(repo,'test/fake-agy.mjs'), SEEKWING_AGY_AUTH:'cached', SEEKWING_AGY_MODEL:'',
+  SEEKWING_AGY_TRACE: path.join(root,'agy-trace') } });
 let browser;
 try {
   const run = await c.call('start_task', { title: '界面测试 <img src=x onerror="window.injected=1">', workspace, instruction: 'SLOW' });
@@ -79,7 +81,14 @@ try {
   await frame.getByText(/此页仅显示 10 条记录/).waitFor();
   await frame.getByRole('button',{name:'定位失败',exact:true}).click();
   await frame.locator('.terminal-entry[data-status="failed"]').waitFor();
+  const agy = await c.call('start_task',{backend:'agy',workspace,instruction:'CHECK',title:'Antigravity 接入验证'});
+  const agyDone = await finished(c,agy.runId);
+  assert.equal(agyDone.status,'completed');
+  await send(await c.client.callTool({name:'get_task',arguments:{runId:agy.runId}}));
+  await frame.getByText('Antigravity 接入验证',{exact:true}).waitFor();
+  await frame.locator('.terminal-bar').getByText(/Antigravity CLI/).waitFor();
+  assert.match(await frame.locator('.markdown').innerText(),/neon-test/);
   if(process.env.SEEKWING_UI_SCREENSHOT) await page.screenshot({ path: process.env.SEEKWING_UI_SCREENSHOT });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ['MCP resource and bridge handshake', 'attribution', 'escaped untrusted text', 'read-only details', 'automatic terminal refresh', 'return to list', 'output pagination', 'review label', 'retained failure and tool page notices'], calls: called.length, nativeModelCalls: 0 }));
+  console.log(JSON.stringify({ passed: true, checks: ['MCP resource and bridge handshake', 'attribution', 'escaped untrusted text', 'read-only details', 'automatic terminal refresh', 'return to list', 'output pagination', 'review label', 'retained failure and tool page notices', 'Antigravity backend card'], calls: called.length, nativeModelCalls: 0 }));
 } finally { await browser?.close(); await c.close(); await rm(root, { recursive: true, force: true }); }

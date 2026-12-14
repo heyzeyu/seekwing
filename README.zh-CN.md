@@ -2,11 +2,13 @@
 
 <img src="assets/seekwing-logo.png" width="128" alt="SeekWing：DeepSeek 蓝鲸与插件拼图徽标">
 
-**让 DeepSeek 和 Grok 成为 Codex 的子代理。Codex 派任务并复核，原生代理执行。**
+**让 DeepSeek、Grok 和 Google Antigravity 成为 Codex 的子代理。Codex 派任务并复核，原生代理执行。**
 
 [English](README.md) · [MIT](LICENSE)
 
 Seek 来自 DeepSeek，Wing 代表搭档和僚机。插件采用 **MCP 服务 + 委派复核 Skill**，支持独立后台 ACP 和 Harness 桌面会话两种执行方式。终端命令用于启动 MCP、安装桌面伴随插件和诊断连接。
+
+**v0.6.0** 通过官方 `agy acp` 接入 Google Antigravity。支持后台执行、按账号选择模型和推理档位、只读分析、一次性审批和同会话续聊。[接入和实测说明](docs/antigravity.zh-CN.md)
 
 **v0.5.1** 在派发前核对模型和推理档位，隔离两个后端的密钥变量。取消任务时会撤回尚未发出的审批选择。连续输出会合并写入。任务结束后，卡片支持定位失败的工具调用和翻页核查。
 
@@ -32,7 +34,9 @@ flowchart LR
     S <-->|官方 ACP stdio| H[DeepSeek Harness 工作进程]
     S <-->|本机认证桥接| D[Harness Desktop 内部伴随插件]
     S <-->|官方 ACP stdio| G[Grok 工作进程]
+    S <-->|官方 ACP stdio| A[Antigravity CLI]
     G --> W[本地工作区与持久会话]
+    A --> W
     H --> W
     D --> W
 ```
@@ -41,7 +45,7 @@ flowchart LR
 
 ## 安装
 
-需要 Node.js **22+**、支持插件的新版 Codex，以及所选后端的官方 CLI 和登录态。DeepSeek 使用 [Harness](https://github.com/deepseek-ai/deepseek-harness)，Grok 使用 [Grok Build](https://github.com/xai-org/grok-build)；不需要同时安装两者。
+需要 Node.js **22+** 和支持插件的新版 Codex。按需安装并登录 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)、[Grok Build](https://github.com/xai-org/grok-build) 或 [Google Antigravity CLI](https://antigravity.google/docs/cli/acp/)。
 
 ```sh
 codex plugin marketplace add heyzeyu/seekwing
@@ -70,6 +74,12 @@ macOS 优先使用真正的 Desktop 内置 CLI，避免误用同名的 SSH 脚�
 
 `doctor` 验证所选模式的握手，不代表密钥有效或模型生成成功。完整检查需要派发一个小任务并等待真实结果。桌面诊断分别报告 MCP 的 `version` 和运行中伴随插件的 `companionVersion`；版本不一致时提示更新和重启。
 
+## 使用 Google Antigravity
+
+直接对 Codex 说“用 SeekWing 让 agy 只读审查当前项目，再由你验证结论”。可在 `doctor`、`inspect_models` 和 `start_task` 指定 `backend: agy`。后台使用 [Google 官方 ACP](https://antigravity.google/docs/ide/extensions/acp/)，可以续聊，不接管 IDE。
+
+先检查 `agy acp --help`。优先复用已有 Google 登录。未登录时执行 `agy acp --login`。再用 `node dist/seekwing.mjs doctor --backend agy` 核对握手，用 `inspect_models` 读取账号模型。权限规则与实测范围见[接入说明](docs/antigravity.zh-CN.md)。
+
 ## 使用 Grok
 
 先安装官方 Grok CLI 并完成 `grok login`，再执行：
@@ -80,7 +90,7 @@ node ./dist/seekwing.mjs doctor --backend grok
 
 查看结果里的 `authentication.status`。当值为 `advertised` 时，CLI 提供了后台认证方式，凭据是否有效仍待验证。值为 `login_required` 时，CLI 仅提供交互登录，请使用同一个 Grok 主目录执行 `grok login`。值为 `unavailable` 时，请核对版本和账号策略。诊断不会主动登录或打开浏览器。可用 `inspect_models` 验证会话能否建立，无需发送提示词。
 
-如果显式设置了 `XAI_API_KEY` 且 CLI 提供 `xai.api_key`，SeekWing 会优先使用它。其余情况下会优先使用 `cached_token`，其次使用 CLI 提供的自管密钥。认证失败时停止。启动后台进程时会移除另一后端的已知密钥变量和启动参数，这项过滤仅覆盖已知的两组凭据。
+如果显式设置了 `XAI_API_KEY` 且 CLI 提供 `xai.api_key`，SeekWing 会优先使用它。其余情况下会优先使用 `cached_token`，其次使用 CLI 提供的自管密钥。认证失败时停止。启动后台进程时会移除其他后端的已知密钥变量和启动参数。
 
 对 Codex 说“用 SeekWing 让 Grok 修这个问题，你审核并跑测试”，或给 `start_task`、`inspect_models`、`doctor` 设置 `"backend": "grok"`。模型必须取自同后端的 `inspect_models`；例如本机实测的 `grok-4.7-build-fast`，不要传 DeepSeek 的供应商/模型组合值。`SEEKWING_BACKEND=grok` 可改变新任务默认后端。
 
@@ -200,7 +210,10 @@ DeepSeek 后台模式设置 `DSH_PERMISSION_MODE` 和最后一层原生配置；
 | 环境变量 | 默认值 / 含义 |
 | --- | --- |
 | `CODEX_THREAD_ID` / `CODEX_SESSION_ID` | 调用聊天来源的环境变量后备值；请求元数据和明确传入的真实聊天编号优先。 |
-| `SEEKWING_BACKEND` | 默认 `deepseek`，可设为 `grok`；单次任务可覆盖。 |
+| `SEEKWING_BACKEND` | 默认 `deepseek`，也可设为 `grok` 或 `agy`。每个新任务可以单独指定。 |
+| `SEEKWING_AGY_COMMAND` | 可选，指定官方 agy 的绝对路径。默认先检查用户本地 bin 目录，再查 PATH。 |
+| `SEEKWING_AGY_MODEL` | 可选，填写模型目录的精确值。留空使用原生默认模型。 |
+| `SEEKWING_AGY_AUTH` | 默认 `cached`。显式选择 `gemini-api-key` 使用 `GEMINI_API_KEY`，选择 `agent-platform` 使用 Google 应用默认凭据。 |
 | `SEEKWING_GROK_COMMAND` | Grok 可执行文件绝对路径；优先 `~/.grok/bin/grok`，再查 `PATH`。 |
 | `SEEKWING_GROK_ARGS` | 可信启动前缀参数 JSON 数组，默认 `[]`。 |
 | `SEEKWING_GROK_HOME` | 原生 Grok Home：`GROK_HOME` 或 `~/.grok`；复用原生登录与历史。 |
@@ -233,7 +246,7 @@ npm test
 npm pack --dry-run
 ```
 
-回归测试使用独立的 DeepSeek/Grok ACP 模拟器和桌面 Host 适配器，覆盖双模式完成、桌面认证/会话隔离/取消/拒绝回退，以及生命周期、续聊、幂等、权限、会话锁、跨进程取消与权限拒绝、截止时间、输出截断、脱敏、工作区边界和崩溃恢复。Grok 回归额外覆盖非交互认证、精确模型选择、后端隔离、旧历史兼容、沙箱不匹配时拒绝发送任务和跨进程取消，不需要模型密钥。
+回归测试使用独立的 DeepSeek、Grok 和 Antigravity ACP 模拟器和桌面 Host 适配器，覆盖双模式完成、桌面认证/会话隔离/取消/拒绝回退，以及生命周期、续聊、幂等、权限、会话锁、跨进程取消与权限拒绝、截止时间、输出截断、脱敏、工作区边界和崩溃恢复。Grok 回归额外覆盖非交互认证、精确模型选择、后端隔离、旧历史兼容、沙箱不匹配时拒绝发送任务和跨进程取消，不需要模型密钥。
 
 可选实测**会调用真实 DeepSeek 或 Grok，消耗对应额度**，只修改自动生成的临时工作区，并独立重跑示例测试：
 

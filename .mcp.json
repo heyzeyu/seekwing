@@ -35,6 +35,13 @@
         "SEEKWING_GROK_ARGS",
         "SEEKWING_GROK_HOME",
         "SEEKWING_GROK_MODEL",
+        "SEEKWING_AGY_COMMAND",
+        "SEEKWING_AGY_MODEL",
+        "SEEKWING_AGY_AUTH",
+        "GEMINI_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
         "GROK_HOME",
         "XAI_API_KEY"
       ]

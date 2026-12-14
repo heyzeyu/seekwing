@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from '@agentclientprotocol/sdk';
 import { createWorker, sessionLockKey } from './backends.js';
 import type { Worker } from './worker.js';
-import { sessionModeFor, workspacePath, type Config } from './config.js';
+import { backendNames, sessionModeFor, workspacePath, type Config } from './config.js';
 import { Store } from './store.js';
 import { unknownOrigin } from './origin.js';
 import { terminal, type Task, type TaskInput, type TaskOrigin } from './types.js';
@@ -77,25 +77,26 @@ export class TaskManager {
     if (!input.instruction.trim()) throw new Error('instruction must not be empty.');
     const backend = input.backend ?? this.config.backend;
     const sessionMode = sessionModeFor(this.config, backend, input.sessionMode);
+    const defaultModel = { grok: this.config.grokModel, agy: this.config.agyModel, deepseek: undefined }[backend];
     const runId = 'sw-' + randomUUID();
     const now = new Date().toISOString();
     const task: Task = {
       schemaVersion: 1, runId, parentRunId: parent?.runId, ownerPid: process.pid, sessionId: parent?.sessionId,
-      title: input.title ?? parent?.title ?? `${backend === 'grok' ? 'Grok' : 'DeepSeek'} task`,
+      title: input.title ?? parent?.title ?? `${backendNames[backend]} task`,
       rootRunId: parent?.rootRunId ?? parent?.runId ?? runId,
       origin: parent ? parent.origin ?? unknownOrigin() : caller, submittedBy: caller,
       backend, sessionMode,
-      workspace, permissionMode: input.permissionMode, configuredDefaultRoute: backend === 'grok'
-        ? { provider: 'grok-cli', model: this.config.grokModel ?? 'native-default' }
+      workspace, permissionMode: input.permissionMode, configuredDefaultRoute: backend !== 'deepseek'
+        ? { provider: backend + '-cli', model: defaultModel ?? 'native-default' }
         : { provider: this.config.provider, model: this.config.model },
-      modelValue: input.modelValue ?? (backend === 'grok' ? this.config.grokModel : undefined), reasoningEffort: input.reasoningEffort,
+      modelValue: input.modelValue ?? defaultModel, reasoningEffort: input.reasoningEffort,
       status: 'starting', createdAt: now, updatedAt: now, instruction: input.instruction, acceptance: input.acceptance,
       timeoutSeconds: input.timeoutSeconds, output: '', outputTruncated: false, toolCalls: {},
       pendingPermissions: [], permissionDecisions: [], reviewRequired: true,
     };
     const { idempotencyKey: _, backend: __, ...identity } = input;
-    // Keep the legacy DeepSeek fingerprint byte-for-byte; Grok always adds its discriminator.
-    const submission = { ...identity, sessionMode: task.sessionMode, workspace, parentRunId: parent?.runId, ...(backend === 'grok' ? { backend } : {}) };
+    // Keep old fingerprints byte-for-byte, including legacy DeepSeek's absent discriminator.
+    const submission = { ...identity, sessionMode: task.sessionMode, workspace, parentRunId: parent?.runId, ...(backend !== 'deepseek' ? { backend } : {}) };
     if (input.idempotencyKey) {
       const existing = await this.store.findKey(input.idempotencyKey, submission);
       if (existing) return this.idempotentResult(existing, caller);

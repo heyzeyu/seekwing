@@ -1,3 +1,4 @@
+export const backendName = id => id === 'agy' ? 'Antigravity' : id === 'grok' ? 'Grok' : 'DeepSeek';
 export function commandText(call) {
   const value = call.rawInput?.command ?? call.rawInput?.cmd ?? call.rawInput?.argv;
   if (typeof value === 'string') return value;
@@ -69,7 +70,7 @@ export function createTerminal(document) {
       viewport.replaceChildren(empty);
     }
     const status = { starting:'启动中', running:'执行中', needs_attention:'等待处理', cancelling:'取消中', completed:'已结束 · 待核验', incomplete:'未完成', failed:'失败', cancelled:'已取消', interrupted:'已中断' }[task.status] || task.status;
-    const stateText = `${task.backend === 'grok' ? 'Grok' : 'DeepSeek'} CLI · ${status}`;
+    const stateText = `${backendName(task.backend)} CLI · ${status}`;
     if(state.textContent !== stateText)state.textContent = stateText;
     element.dataset.active = String(['starting','running','needs_attention','cancelling'].includes(task.status));
     const scroll = viewport.scrollTop;

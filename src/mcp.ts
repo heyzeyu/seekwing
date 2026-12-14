@@ -7,7 +7,7 @@ import { backendCapabilities } from './capabilities.js';
 import { callerOrigin, taskOwnership } from './origin.js';
 import taskBoard from './task-board.html';
 import { DesktopClient } from './desktop-client.js';
-import { VERSION, sessionModeFor, workspacePath, type Config } from './config.js';
+import { BACKENDS, VERSION, sessionModeFor, workspacePath, type Config } from './config.js';
 import { TaskManager } from './tasks.js';
 import type { Task, TaskOrigin } from './types.js';
 
@@ -16,9 +16,9 @@ const instruction = z.string().min(1).max(60_000);
 const acceptance = z.string().max(12_000).optional();
 const idempotencyKey = z.string().min(1).max(200).optional().describe('Reuse the same key for retries of the same instruction. Never change inputs under an existing key.');
 const timeoutSeconds = z.number().int().min(10).max(3_600).default(600);
-const backend = z.enum(['deepseek', 'grok']).optional().describe('Native agent runtime. Omitted uses SEEKWING_BACKEND (deepseek by default). Grok supports background sessions.');
+const backend = z.enum(BACKENDS).optional().describe('Native agent runtime. Omitted uses SEEKWING_BACKEND (deepseek by default). Grok and Google Antigravity (agy) use background sessions.');
 const callerThreadId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/).optional().describe('Actual calling Codex chat ID when request metadata is unavailable (read CODEX_THREAD_ID in that chat). Never invent it or pass a worker session ID. Attribution only, not an access token.');
-const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v051.html', visibility: ['model', 'app'] } };
+const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v060.html', visibility: ['model', 'app'] } };
 
 function view(task: Task, caller: TaskOrigin, offset = 0, limit = 12_000, includeToolCalls = true, toolCallOffset?: number) {
   const { instruction: _, acceptance: __, toolCalls, ...rest } = task;
@@ -54,7 +54,7 @@ export async function serve(config: Config): Promise<void> {
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
   const caller = (extra?: { _meta?: Record<string, unknown> }, explicit?: string) => callerOrigin(config.env, server.server.getClientVersion()?.name, extra?._meta, explicit);
 
-  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
+  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
     title: 'SeekWing tasks', mimeType: 'text/html;profile=mcp-app',
     description: 'Read-only task status and output. Permission decisions remain in the conversation or native agent UI.',
   }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: taskBoard,
@@ -62,12 +62,12 @@ export async function serve(config: Config): Promise<void> {
 
   server.registerTool('list_backends', {
     title: 'SeekWing capabilities',
-    description: 'Discover DeepSeek/Grok adapter capabilities, limitations and current caller attribution without starting either runtime. Native model quality and tool availability are not inferred. Check this before choosing a backend.',
+    description: 'Discover DeepSeek, Grok and Antigravity capabilities, limitations and caller attribution without starting a runtime. Native model quality and tool availability are not inferred.',
     inputSchema: { callerThreadId }, annotations: read,
   }, ({ callerThreadId }, extra) => result(async () => ({ version: VERSION, backends: await backendCapabilities(config), caller: caller(extra, callerThreadId),
     ownershipMeaning: 'origin identifies the original delegating chat; submittedBy identifies the caller of this turn. Attribution and list filters are not an access-control boundary. Old or unidentified runs remain unknown.',
     presentation: { inline: 'MCP Apps task card when the host renders UI; structured/text results always available',
-      nativeCodexSubagent: false, sidebarChat: 'Optional host-created Codex supervisor chat; requires an explicit user request and host create_thread support. SeekWing cannot register Grok/DeepSeek as native Codex chats.' } })));
+      nativeCodexSubagent: false, sidebarChat: 'Optional host-created Codex supervisor chat; requires an explicit user request and host create_thread support. SeekWing cannot register external agents as native Codex chats.' } })));
 
   server.registerTool('doctor', {
     description: 'Check the ACP or Desktop companion handshake. Grok also reports advertised background authentication or login guidance. No credential validation or generation.',
@@ -98,13 +98,13 @@ export async function serve(config: Config): Promise<void> {
 
   server.registerTool('start_task', {
     title: 'Delegate a SeekWing task', _meta: taskUi,
-    description: 'Start a DeepSeek or Grok subagent in an absolute local workspace. Returns a run ID before completion; use wait_task. workspace-write requires an assignment that authorizes edits. No automatic approvals or remote host inference.',
+    description: 'Start a DeepSeek, Grok or Google Antigravity (agy) subagent in an absolute local workspace. Returns a run ID before completion; use wait_task. workspace-write requires an assignment that authorizes edits. No automatic approvals or remote host inference.',
     inputSchema: { title: z.string().trim().min(1).max(160).optional().describe('Short user-visible task title; exclude secrets.'), callerThreadId,
       workspace: z.string().min(1), instruction, acceptance, backend,
-      sessionMode: z.enum(['background', 'desktop']).optional().describe('background starts an owned ACP worker. desktop is DeepSeek-only and creates a visible conversation through its companion. Grok defaults to background even when DeepSeek prefers desktop. Never silently falls back.'),
+      sessionMode: z.enum(['background', 'desktop']).optional().describe('background starts an owned ACP worker. desktop is DeepSeek-only and creates a visible conversation through its companion. Grok and agy default to background even when DeepSeek prefers desktop. Never silently falls back.'),
       permissionMode: z.enum(['read-only', 'workspace-write']).default('read-only'),
       modelValue: z.string().min(1).max(1_000).optional().describe('Exact value from inspect_models for the same backend; omitted uses that backend\'s configured default.'),
-      reasoningEffort: z.string().max(100).optional(), timeoutSeconds, idempotencyKey }, annotations: write,
+      reasoningEffort: z.string().max(100).optional().describe('Exact effort from inspect_models. Antigravity maps this to thought_level for the selected model.'), timeoutSeconds, idempotencyKey }, annotations: write,
   }, ({ callerThreadId, ...input }, extra) => result(async () => {
     const origin = caller(extra, callerThreadId);
     return view(await manager.start(input, undefined, origin), origin, 0, 2_000, false);
@@ -152,7 +152,7 @@ export async function serve(config: Config): Promise<void> {
     title: 'SeekWing tasks', _meta: taskUi,
     description: 'List durable runs, filtered before limiting. auto selects current-chat origin when known; otherwise explicitly labels an all-local listing. current never falls back to all. Legacy runs have unknown origin. Scope is attribution, not access control.',
     inputSchema: { limit: z.number().int().min(1).max(50).default(10), scope: z.enum(['auto', 'current', 'all']).default('auto'),
-      callerThreadId, backend: z.enum(['deepseek', 'grok']).optional().describe('Optional filter; omitted includes both backends.'), rootRunId: runId.optional(),
+      callerThreadId, backend: z.enum(BACKENDS).optional().describe('Optional filter; omitted includes both backends.'), rootRunId: runId.optional(),
       status: z.enum(['starting', 'running', 'needs_attention', 'cancelling', 'completed', 'incomplete', 'failed', 'cancelled', 'interrupted']).optional() }, annotations: read,
   }, ({ limit, scope, callerThreadId, backend, rootRunId, status }, extra) => result(async () => {
     const origin = caller(extra, callerThreadId);

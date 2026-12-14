@@ -318,6 +318,16 @@ test('an older output page starts at its beginning and explicit latest following
   assert.equal(out.scrollTop,1000);
 });
 
+test('Antigravity task titles, details and terminal identify the selected backend',async()=>{
+  const h=harness();await h.init();
+  h.send('ui/notifications/tool-result',{structuredContent:task({backend:'agy',title:'',modelValue:'neon-test'})});
+  const view=h.elements.tasks;
+  assert.equal(view.querySelector('h2').textContent,'Antigravity 任务');
+  assert.match(view.querySelector('.facts').textContent,/Antigravity · background/);
+  assert.match(view.querySelector('.terminal-bar').textContent,/Antigravity CLI/);
+  assert.doesNotMatch(view.textContent,/DeepSeek|Grok/);
+});
+
 test('the card flags failed tools and the partial twenty-call window even after completion',async()=>{
   const h=harness();await h.init();
   h.send('ui/notifications/tool-result',{structuredContent:task({status:'completed',toolCallCount:31,failedToolCallCount:1,toolCallViewTruncated:true,toolCalls:Array.from({length:20},(_,i)=>({toolCallId:'tool-'+i,status:'completed'}))})});

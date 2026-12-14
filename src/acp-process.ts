@@ -11,6 +11,7 @@ export abstract class AcpProcessWorker {
   protected abstract validateAgent(info: InitializeResponse): void;
   protected async cleanup(): Promise<void> {}
   protected sessionMeta(): Record<string, unknown> | undefined { return undefined; }
+  protected sessionUpdate(params: SessionNotification) { this.onUpdate(params); }
   private child?: ChildProcessWithoutNullStreams;
   protected connection?: ClientConnection;
   private exited?: Promise<void>;
@@ -50,7 +51,7 @@ export abstract class AcpProcessWorker {
     // Stream failures are also observed through ACP; prevent a late EPIPE from escaping shutdown.
     child.stdin.on('error', () => {});
     this.connection = client({ name: 'seekwing' })
-      .onNotification(methods.client.session.update, ({ params }) => { this.onUpdate(params); })
+      .onNotification(methods.client.session.update, ({ params }) => { this.sessionUpdate(params); })
       .onRequest(methods.client.session.requestPermission, ({ params }) => this.onPermission(params))
       .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>));
     void this.connection.closed.catch(() => {});
@@ -70,6 +71,7 @@ export abstract class AcpProcessWorker {
     const params = { cwd: this.workspace, mcpServers: [], ...(this.sessionMeta() ? { _meta: this.sessionMeta() } : {}) };
     if (sessionId) {
       const result = await bounded(this.connection.agent.request<ResumeSessionResponse>(methods.agent.session.resume, { ...params, sessionId }), this.config.startupTimeoutMs, `${this.label} session resume timed out.`);
+      if ('sessionId' in result && result.sessionId !== sessionId) throw new Error(`${this.label} resumed an unexpected session. No prompt was sent.`);
       this.sessionId = sessionId;
       return result;
     }

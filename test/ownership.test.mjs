@@ -19,7 +19,8 @@ async function setup(t, extraEnv = {}) {
 test('capability discovery does not open native sessions and distinguishes adapter from native abilities', async t => {
   const c = await setup(t);
   const info = await c.call('list_backends');
-  assert.equal(info.backends.length, 2);
+  assert.deepEqual(info.backends.map(b=>b.backend), ['deepseek','grok','agy']);
+  assert.deepEqual(info.backends[2].sessionModes, ['background']);
   assert.equal(info.backends[0].commandAvailable, true);
   assert.equal(info.backends[1].commandAvailable, false);
   assert.deepEqual(info.backends[1].sessionModes, ['background']);
@@ -138,7 +139,7 @@ test('MCP task tools expose a self-contained read-only Apps resource with text f
   const c = await setup(t);
   const tools = (await c.client.listTools()).tools;
   const resourceUri = tools.find(t => t.name === 'start_task')._meta.ui.resourceUri;
-  assert.equal(resourceUri, 'ui://seekwing/tasks-v051.html');
+  assert.equal(resourceUri, 'ui://seekwing/tasks-v060.html');
   for(const name of ['list_tasks', 'get_task', 'wait_task', 'reply_task', 'cancel_task'])
     assert.equal(tools.find(t => t.name === name)._meta.ui.resourceUri, resourceUri);
   const resource = (await c.client.readResource({ uri: resourceUri })).contents[0];
@@ -150,7 +151,7 @@ test('MCP task tools expose a self-contained read-only Apps resource with text f
   assert.ok(!resource.text.includes('/* SEEKWING_STYLES */'));
   assert.ok(!resource.text.includes('SEEKWING_LOGO'));
   assert.match(resource.text, /data:image\/png;base64,/);
-  for(const uri of ['ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html'])
+  for(const uri of ['ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html'])
     assert.equal((await c.client.readResource({uri})).contents[0].text,resource.text);
   assert.ok(!resource.text.includes('respond_to_permission'));
   const result = await c.client.callTool({ name: 'list_tasks', arguments: {} });

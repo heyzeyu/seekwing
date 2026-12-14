@@ -1,4 +1,4 @@
-import { createTerminal } from './task-terminal.mjs';
+import { backendName, createTerminal } from './task-terminal.mjs';
 
 export const taskStatuses = { starting:'启动中', running:'执行中', needs_attention:'等待处理', cancelling:'取消中', completed:'已结束 · 待核验', incomplete:'未完成', failed:'执行失败', cancelled:'已取消', interrupted:'已中断' };
 export const isActive = task => ['starting','running','needs_attention','cancelling'].includes(task.status);
@@ -67,11 +67,11 @@ export function createTaskView(document, { list = false, renderMarkdown, load, l
   if (!list) element.append(notices,reply,stream);
   return { element, update(value, selectedQuery) {
     task = value;query = selectedQuery;
-    setText(title,task.title || `${task.backend === 'grok' ? 'Grok' : 'DeepSeek'} 任务`);
+    setText(title,task.title || `${backendName(task.backend)} 任务`);
     setText(badge,taskStatuses[task.status] || task.status || '未知状态');badge.dataset.status = task.status;
     details.dataset.runId = task.runId;evidence.dataset.runId = task.runId;
     const fields = [
-      ['执行方',`${task.backend === 'grok' ? 'Grok' : 'DeepSeek'} · ${task.sessionMode || 'background'}`],
+      ['执行方',`${backendName(task.backend)} · ${task.sessionMode || 'background'}`],
       ['权限',task.permissionMode === 'workspace-write' ? '可编辑工作目录' : '只读'],
       ['运行编号',task.runId],['来源聊天',task.origin?.threadId || '未知（旧任务或宿主未提供）'],
       ...(task.submittedBy?.threadId && task.submittedBy.threadId !== task.origin?.threadId ? [['本轮发起',task.submittedBy.threadId]] : []),

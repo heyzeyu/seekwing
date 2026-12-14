@@ -3,18 +3,24 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '0.5.1';
-export type Backend = 'deepseek' | 'grok';
+export const VERSION = '0.6.0';
+export const BACKENDS = ['deepseek', 'grok', 'agy'] as const;
+export type Backend = typeof BACKENDS[number];
+export const backendNames: Record<Backend,string> = { deepseek: 'DeepSeek', grok: 'Grok', agy: 'Antigravity' };
+export function isBackend(value: string): value is Backend { return BACKENDS.some(id => id === value); }
 export type PermissionMode = 'read-only' | 'workspace-write';
 export type SessionMode = 'background' | 'desktop';
 
-// Strip the other backend's credentials even when both were passed to the
-// MCP host. Keep proxy, PATH and the selected CLI's own environment intact.
+const privateVars: Record<Backend,string[]> = {
+  deepseek: ['DEEPSEEK_API_KEY', 'SEEKWING_DSH_ARGS'],
+  grok: ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'SEEKWING_GROK_ARGS'],
+  agy: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
+};
+
+// Forward only the selected provider's known credentials.
 export function workerEnv(env: NodeJS.ProcessEnv, backend: Backend): NodeJS.ProcessEnv {
   const child = { ...env };
-  const omit = backend === 'deepseek'
-    ? ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'SEEKWING_GROK_ARGS']
-    : ['DEEPSEEK_API_KEY', 'SEEKWING_DSH_ARGS'];
+  const omit = BACKENDS.filter(id => id !== backend).flatMap(id => privateVars[id]);
   for (const key of Object.keys(child)) if (omit.includes(key.toUpperCase())) delete child[key];
   return child;
 }
@@ -27,6 +33,8 @@ export interface Config {
   grokArgs: string[];
   grokHome: string;
   grokModel?: string;
+  agyCommand: string;
+  agyModel?: string;
   commandErrors: Partial<Record<Backend, string>>;
   stateDir: string;
   harnessHome: string;
@@ -72,16 +80,18 @@ async function discoverCommand(explicit: string | undefined, preferred: string[]
 
 export async function requireCommand(config: Config, backend: Backend): Promise<void> {
   if (config.commandErrors[backend]) throw new Error(config.commandErrors[backend]);
-  const command = backend === 'grok' ? config.grokCommand : config.command;
-  const name = backend === 'grok' ? 'SEEKWING_GROK_COMMAND' : 'SEEKWING_DSH_COMMAND';
-  if (!command) throw new Error(`${backend === 'grok' ? 'Official Grok CLI' : 'Official DeepSeek Harness CLI'} not found. Install it or set ${name} to its executable.`);
+  const [command, name, product] = {
+    deepseek: [config.command, 'SEEKWING_DSH_COMMAND', 'DeepSeek Harness'],
+    grok: [config.grokCommand, 'SEEKWING_GROK_COMMAND', 'Grok'],
+    agy: [config.agyCommand, 'SEEKWING_AGY_COMMAND', 'Google Antigravity (agy)'],
+  }[backend];
+  if (!command) throw new Error(`Official ${product} CLI not found. Install it or set ${name} to its executable.`);
   if (!path.isAbsolute(command) || !await executable(command)) throw new Error(`${name} must be an absolute executable path.`);
 }
 
 export function sessionModeFor(config: Config, backend: Backend, explicit?: SessionMode): SessionMode {
-  // A DeepSeek Desktop preference must not redirect an explicitly selected Grok task.
-  const mode = explicit ?? (backend === 'grok' ? 'background' : config.sessionMode);
-  if (backend === 'grok' && mode === 'desktop') throw new Error('Grok supports background ACP sessions only. Its native persisted history can be resumed in Grok; live Desktop attachment is not supported.');
+  const mode = explicit ?? (backend === 'deepseek' ? config.sessionMode : 'background');
+  if (backend !== 'deepseek' && mode === 'desktop') throw new Error(`${backendNames[backend]} supports background ACP sessions only. Live Desktop attachment is not supported.`);
   return mode;
 }
 
@@ -102,6 +112,11 @@ export async function loadConfig(env: NodeJS.ProcessEnv = process.env): Promise<
   const grokHome = path.resolve(env.SEEKWING_GROK_HOME || env.GROK_HOME || path.join(homedir(), '.grok'));
   const grokCommand = await discoverCommand(env.SEEKWING_GROK_COMMAND, [path.join(homedir(), '.grok', 'bin', process.platform === 'win32' ? 'grok.exe' : 'grok')], process.platform === 'win32' ? 'grok.exe' : 'grok', env);
   const commandErrors: Config['commandErrors'] = {};
+  const agyName = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  const agyCommand = await discoverCommand(env.SEEKWING_AGY_COMMAND, [path.join(homedir(), '.local', 'bin', agyName)], agyName, env);
+  if (env.SEEKWING_AGY_AUTH && !['cached','gemini-api-key','agent-platform'].includes(env.SEEKWING_AGY_AUTH)) {
+    commandErrors.agy = 'SEEKWING_AGY_AUTH must be cached, gemini-api-key or agent-platform.';
+  }
   const args = (key: string, backend: Backend): string[] => {
     try {
       const value: unknown = JSON.parse(env[key] || '[]');
@@ -112,13 +127,14 @@ export async function loadConfig(env: NodeJS.ProcessEnv = process.env): Promise<
   const commandArgs = args('SEEKWING_DSH_ARGS', 'deepseek');
   const grokArgs = args('SEEKWING_GROK_ARGS', 'grok');
   const backend = env.SEEKWING_BACKEND || 'deepseek';
-  if (backend !== 'deepseek' && backend !== 'grok') throw new Error('SEEKWING_BACKEND must be deepseek or grok.');
+  if (!isBackend(backend)) throw new Error(`SEEKWING_BACKEND must be one of ${BACKENDS.join(', ')}.`);
   const maxConcurrent = Number(env.SEEKWING_MAX_CONCURRENT || 2);
   if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 8) throw new Error('SEEKWING_MAX_CONCURRENT must be 1–8.');
   const sessionMode = env.SEEKWING_SESSION_MODE || 'background';
   if (sessionMode !== 'background' && sessionMode !== 'desktop') throw new Error('SEEKWING_SESSION_MODE must be background or desktop.');
   return {
     backend, command, commandArgs, grokCommand, grokArgs, grokHome, grokModel: env.SEEKWING_GROK_MODEL || undefined, commandErrors, stateDir,
+    agyCommand, agyModel: env.SEEKWING_AGY_MODEL || undefined,
     harnessHome: path.resolve(env.SEEKWING_DSH_HOME || path.join(stateDir, 'harness')),
     desktopEndpoint: path.resolve(env.SEEKWING_DESKTOP_ENDPOINT || path.join(stateDir, 'desktop', 'endpoint.json')),
     sessionMode,

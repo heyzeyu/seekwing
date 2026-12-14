@@ -2,11 +2,13 @@
 
 <img src="assets/seekwing-logo.png" width="128" alt="SeekWing: DeepSeek whale with a plugin badge">
 
-**DeepSeek and Grok subagents for Codex.** Delegate with MCP. Execute through ACP or visible Desktop sessions. Review with Codex.
+**DeepSeek, Grok and Google Antigravity subagents for Codex.** Delegate with MCP. Execute through ACP or visible Desktop sessions. Review with Codex.
 
 [简体中文](README.zh-CN.md) · [MIT](LICENSE)
 
-SeekWing lets Codex assign scoped work to DeepSeek Harness or Grok, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
+SeekWing lets Codex assign scoped work to DeepSeek Harness, Grok or Antigravity, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
+
+**v0.6.0** adds Google Antigravity CLI through `agy acp`. Choose `backend: agy` for background tasks, exact model and thinking level selection, file review, one-time approvals and persistent follow-ups. [Antigravity setup](#use-google-antigravity)
 
 **v0.5.1** checks the selected model and reasoning effort before submitting a prompt. It isolates the two providers' API key variables, gives cancellation priority over unsent permissions and coalesces streaming writes. Finished task cards support navigating to failed calls and paging through retained tool evidence.
 
@@ -32,7 +34,9 @@ flowchart LR
     S <-->|Official ACP stdio| H[DeepSeek Harness worker]
     S <-->|Authenticated loopback bridge| D[Harness Desktop companion]
     S <-->|Official ACP stdio| G[Grok worker]
+    S <-->|Official ACP stdio| A[Antigravity CLI]
     G --> W[Local workspace and persisted session]
+    A --> W
     H --> W
     D --> W
 ```
@@ -41,7 +45,7 @@ The plugin packages an MCP server and a review skill. Background turns use an is
 
 ## Install in Codex
 
-Requirements: Node.js **22+**, a current Codex build with plugin support, the official CLI and login for your selected backend: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) or [Grok Build](https://github.com/xai-org/grok-build). Installing both is optional.
+Use Node.js **22+** and a current Codex build with plugin support. Install and sign in to the backend you want to use. Choose [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [Grok Build](https://github.com/xai-org/grok-build) or [Antigravity CLI](https://antigravity.google/docs/cli/acp/).
 
 ```sh
 codex plugin marketplace add heyzeyu/seekwing
@@ -70,6 +74,14 @@ Otherwise it finds `dsh` on `PATH`. Set `SEEKWING_DSH_COMMAND` to an absolute ex
 
 `doctor` verifies the configured mode's handshake without calling a model. It does not validate credentials or prove generation works. For an end-to-end check, delegate a small read-only task and wait for its result. Desktop diagnostics report the MCP `version` and running `companionVersion` separately, with an upgrade/restart warning when they differ.
 
+## Use Google Antigravity
+
+Choose `backend: agy` in `doctor`, `inspect_models` and `start_task`. Say “Use SeekWing and Antigravity to review this workspace read-only, then verify the findings.” New tasks still default to DeepSeek. Antigravity uses [Google’s ACP server](https://antigravity.google/docs/ide/extensions/acp/) in the background. It does not attach to the IDE.
+
+Run `agy acp --help` and `node dist/seekwing.mjs doctor --backend agy`. Use the cached Google login or sign in with `agy acp --login`. Check the workspace with `inspect_models` before choosing a model or effort. The adapter maps `reasoningEffort` to the native `thought_level`. A model change can change the available efforts.
+
+Each workspace and permission mode has a dedicated CLI profile under SeekWing’s state directory. The CLI runs with its terminal sandbox and default review mode. Read-only denies direct edits and commands. Write tasks request review for both. Native CLI rules block unsandboxed commands, external MCP tools and URL access. SeekWing rejects projects containing `.agents/hooks.json` because command hooks can run outside the approval flow. The CLI still needs network access for Google and can save profile data. [Details and test coverage](docs/antigravity.zh-CN.md)
+
 ## Use Grok
 
 Install the official CLI and run `grok login`, then:
@@ -80,7 +92,7 @@ node ./dist/seekwing.mjs doctor --backend grok
 
 Check `authentication.status` in the result. `advertised` means the CLI offered a background method. `login_required` means it offered interactive login only. Run `grok login` using the same Grok home. For `unavailable`, check the CLI version and account policy. SeekWing sends no authentication request and opens no browser during this check. Use `inspect_models` to verify session setup without sending a prompt.
 
-An explicit `XAI_API_KEY` takes precedence when the CLI offers `xai.api_key`. Otherwise SeekWing prefers `cached_token`, then an advertised CLI-managed `xai.api_key`. A failed authentication ends setup. The two workers omit the other provider's API key variables and launch arguments from their child environments. This filtering covers the documented provider keys only.
+An explicit `XAI_API_KEY` takes precedence when the CLI offers `xai.api_key`. Otherwise SeekWing prefers `cached_token`, then an advertised CLI-managed `xai.api_key`. A failed authentication ends setup. Workers strip the other providers’ known credentials and launcher arguments. This filtering covers the documented provider keys only.
 
 Select `"backend": "grok"` in `start_task`, `inspect_models` and `doctor`, or ask Codex to delegate to Grok through SeekWing. Set `SEEKWING_BACKEND=grok` to change the default for new tasks. Model values must come from the same backend's catalog, for example the tested `grok-4.7-build-fast`; DeepSeek's opaque provider/model values are not Grok model IDs.
 
@@ -210,7 +222,10 @@ History listing reads at most eight records concurrently and retains only the re
 | Variable | Default / purpose |
 | --- | --- |
 | `CODEX_THREAD_ID` / `CODEX_SESSION_ID` | Host environment fallback for caller attribution; per-request metadata and explicit caller ID take precedence. |
-| `SEEKWING_BACKEND` | `deepseek` (default) or `grok`; overridable per new task. |
+| `SEEKWING_BACKEND` | `deepseek` (default), `grok` or `agy`. Each new task may override this. |
+| `SEEKWING_AGY_COMMAND` | Optional absolute executable path. Defaults to the local bin directory, then PATH. |
+| `SEEKWING_AGY_MODEL` | Exact default model from the Antigravity catalog. Omit to keep the CLI selection. |
+| `SEEKWING_AGY_AUTH` | `cached` by default. Explicit `gemini-api-key` uses `GEMINI_API_KEY`. Explicit `agent-platform` uses Google ADC with project and location. |
 | `SEEKWING_GROK_COMMAND` | Absolute CLI path; prefers `~/.grok/bin/grok`, then `PATH`. |
 | `SEEKWING_GROK_ARGS` | Trusted launcher prefix arguments as a JSON array, default `[]`. |
 | `SEEKWING_GROK_HOME` | `GROK_HOME` or `~/.grok`; uses native login and history. |
@@ -243,7 +258,7 @@ npm test
 npm pack --dry-run
 ```
 
-The regression tests use independent DeepSeek/Grok ACP wire fixtures and a native Host adapter, covering both modes, loopback authentication, session ownership, cancellation and explicit failure without fallback. They cover completion, durable follow-up, idempotency, permission forwarding, session locks, cross-process cancellation and permission rejection, deadlines, output caps, redaction, workspace-root validation and crash recovery. Grok coverage includes noninteractive auth, exact model selection, backend isolation, legacy history, refusing prompts under an unexpected sandbox, and cross-process cancellation. No provider credentials are needed.
+The regression tests use independent DeepSeek, Grok and Antigravity ACP wire fixtures and a native Host adapter, covering both modes, loopback authentication, session ownership, cancellation and explicit failure without fallback. They cover completion, durable follow-up, idempotency, permission forwarding, session locks, cross-process cancellation and permission rejection, deadlines, output caps, redaction, workspace-root validation and crash recovery. Grok coverage includes noninteractive auth, exact model selection, backend isolation, legacy history, refusing prompts under an unexpected sandbox, and cross-process cancellation. No provider credentials are needed.
 
 The opt-in smoke test **calls DeepSeek or Grok and consumes normal provider usage**. It edits only its generated scratch workspace and independently reruns the example test:
 
