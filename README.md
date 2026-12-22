@@ -8,6 +8,16 @@
 
 SeekWing lets Codex assign scoped work to DeepSeek Harness, Grok or Antigravity, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
 
+**v0.6.1** separates local checks from managed tasks. Run the following from the installed plugin root.
+
+```sh
+node dist/seekwing.mjs --version
+node dist/seekwing.mjs --help
+node dist/seekwing.mjs doctor --backend deepseek --session-mode background
+```
+
+Version and help work without a backend. For a handshake, choose `deepseek`, `grok` or `agy`. Desktop mode is available for DeepSeek. In an active Codex session use MCP `doctor` to check the host's environment. Both routes call the same diagnostic and send no model prompt. A shell alias or executable named `dsh` may point elsewhere. Use the packaged launcher for diagnostics and MCP for model selection, submissions, follow-ups, approvals and cancellation.
+
 **v0.6.0** adds Google Antigravity CLI through `agy acp`. Choose `backend: agy` for background tasks, exact model and thinking level selection, file review, one-time approvals and persistent follow-ups. [Antigravity setup](#use-google-antigravity)
 
 **v0.5.1** checks the selected model and reasoning effort before submitting a prompt. It isolates the two providers' API key variables, gives cancellation priority over unsent permissions and coalesces streaming writes. Finished task cards support navigating to failed calls and paging through retained tool evidence.

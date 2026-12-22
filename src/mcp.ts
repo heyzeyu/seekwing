@@ -18,7 +18,7 @@ const idempotencyKey = z.string().min(1).max(200).optional().describe('Reuse the
 const timeoutSeconds = z.number().int().min(10).max(3_600).default(600);
 const backend = z.enum(BACKENDS).optional().describe('Native agent runtime. Omitted uses SEEKWING_BACKEND (deepseek by default). Grok and Google Antigravity (agy) use background sessions.');
 const callerThreadId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/).optional().describe('Actual calling Codex chat ID when request metadata is unavailable (read CODEX_THREAD_ID in that chat). Never invent it or pass a worker session ID. Attribution only, not an access token.');
-const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v060.html', visibility: ['model', 'app'] } };
+const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v061.html', visibility: ['model', 'app'] } };
 
 function view(task: Task, caller: TaskOrigin, offset = 0, limit = 12_000, includeToolCalls = true, toolCallOffset?: number) {
   const { instruction: _, acceptance: __, toolCalls, ...rest } = task;
@@ -40,7 +40,7 @@ export async function serve(config: Config): Promise<void> {
   const manager = new TaskManager(config);
   await manager.init();
   const server = new McpServer({ name: 'seekwing', version: VERSION }, {
-    instructions: 'Delegate scoped work through start_task with backend. Call list_backends to learn adapter differences and caller attribution. Supply a short title. Show the user the backend, run ID and status. list_tasks defaults to the current chat when its identity is known. Never label all local runs as your own. Continue with reply_task, preserving backend/session/origin. completed requires independent review. Never automatically grant permissions. UI cards are optional; these tools do not create native Codex subagent chats.',
+    instructions: 'Use the packaged SeekWing CLI for standalone help, version and diagnostics. Use doctor to check this MCP environment. Delegate scoped work through start_task with backend. Call list_backends to learn adapter differences and caller attribution. Supply a short title. Show the user the backend, run ID and status. list_tasks defaults to the current chat when its identity is known. Never label all local runs as your own. Continue with reply_task, preserving backend/session/origin. completed requires independent review. Never automatically grant permissions. UI cards are optional; these tools do not create native Codex subagent chats.',
   });
   const result = async (operation: () => Promise<unknown>) => {
     try {
@@ -54,7 +54,7 @@ export async function serve(config: Config): Promise<void> {
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
   const caller = (extra?: { _meta?: Record<string, unknown> }, explicit?: string) => callerOrigin(config.env, server.server.getClientVersion()?.name, extra?._meta, explicit);
 
-  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
+  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v060.html', 'ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
     title: 'SeekWing tasks', mimeType: 'text/html;profile=mcp-app',
     description: 'Read-only task status and output. Permission decisions remain in the conversation or native agent UI.',
   }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: taskBoard,

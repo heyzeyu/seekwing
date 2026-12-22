@@ -8,6 +8,16 @@
 
 Seek 来自 DeepSeek，Wing 代表搭档和僚机。插件采用 **MCP 服务 + 委派复核 Skill**，支持独立后台 ACP 和 Harness 桌面会话两种执行方式。终端命令用于启动 MCP、安装桌面伴随插件和诊断连接。
 
+**v0.6.1** 区分了本机检查和任务管理。在已安装的插件根目录运行以下命令。
+
+```sh
+node dist/seekwing.mjs --version
+node dist/seekwing.mjs --help
+node dist/seekwing.mjs doctor --backend deepseek --session-mode background
+```
+
+版本和帮助查询无需启动后端。握手诊断可选择 `deepseek`、`grok` 或 `agy`，只有 DeepSeek 支持 `desktop`。检查当前 Codex 进程的环境时用 MCP 的 `doctor`。两种诊断共用同一实现，都不会向模型发送提示词。终端中的 `dsh` 可能指向其他程序或 SSH 脚本，所以诊断使用插件自带的入口。模型选择、任务派发、续聊、审批和取消都由 MCP 管理。
+
 **v0.6.0** 通过官方 `agy acp` 接入 Google Antigravity。支持后台执行、按账号选择模型和推理档位、只读分析、一次性审批和同会话续聊。[接入和实测说明](docs/antigravity.zh-CN.md)
 
 **v0.5.1** 在派发前核对模型和推理档位，隔离两个后端的密钥变量。取消任务时会撤回尚未发出的审批选择。连续输出会合并写入。任务结束后，卡片支持定位失败的工具调用和翻页核查。

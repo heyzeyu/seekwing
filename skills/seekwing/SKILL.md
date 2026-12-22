@@ -1,7 +1,16 @@
 ---
 name: seekwing
-description: Delegate scoped coding, investigation, or review tasks to DeepSeek Harness, Grok or Google Antigravity CLI (agy) through SeekWing, then independently verify the result. Use when the user asks one of these agents to work as a subagent or an authorized workflow calls for that delegation.
+description: Check SeekWing version, setup or backend connectivity. Delegate scoped work to DeepSeek Harness, Grok or Antigravity (agy) through SeekWing and verify the result when the user or an authorized workflow requests delegation.
 ---
+
+## Local diagnostics
+
+- For standalone help or version checks, run `node dist/seekwing.mjs --help` or `node dist/seekwing.mjs --version` from the installed plugin root, two levels above this skill folder. These commands do not start a backend.
+- For a standalone handshake or when the MCP server cannot start, use `node dist/seekwing.mjs doctor --backend deepseek --session-mode background`. Substitute `grok` or `agy` for those backends. For DeepSeek Desktop use `--session-mode desktop`. Use the same configuration as the target runtime. A shell can have a different environment from the plugin host.
+- For a connection check inside an active Codex session, prefer MCP `doctor`. Both routes use the same backend diagnostic. A handshake does not test generation. Do not submit a task or open a model session for a basic health check.
+- Use the shipped launcher. A bare `dsh` on PATH can be an unrelated program or SSH wrapper. Keep task submission, model selection, approvals, cancellation and follow-ups in MCP so the task retains its workspace, permissions and history. If MCP is unavailable, report that limit before delegating.
+
+## Task coordination
 
 Use the SeekWing MCP tools to coordinate DeepSeek, Grok or Antigravity. Keep responsibility for the final result in Codex. Set `backend: deepseek`, `backend: grok` or `backend: agy` to match the user's choice. Omission uses the configured default, initially DeepSeek. Do not silently switch backends.
 

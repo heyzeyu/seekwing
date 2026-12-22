@@ -1,6 +1,6 @@
 {
   "name": "seekwing",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "DeepSeek, Grok and Google Antigravity subagents for Codex, with persistent ACP tasks and independent review.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
