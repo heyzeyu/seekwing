@@ -1,6 +1,6 @@
 {
   "name": "seekwing",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "DeepSeek, Grok and Google Antigravity subagents for Codex, with persistent ACP tasks and independent review.",
   "type": "module",
   "license": "MIT",
