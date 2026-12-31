@@ -44,7 +44,7 @@ test('per-call metadata takes precedence over server environment and preserves o
   assert.equal(own.scope, 'current');
   assert.equal(own.tasks[0].belongsToCurrentChat, true);
   assert.equal(own.filters.callerThreadId, 'actual-chat');
-  assert.equal((await c.call('list_tasks', own.filters)).tasks[0].runId, start.runId, 'UI refresh must retain the original scope if its request lacks host metadata');
+  assert.equal((await c.call('list_tasks', own.filters)).tasks[0].runId, start.runId, 'Repeated calls must retain the original scope if its request lacks host metadata');
   assert.equal((await c.call('list_tasks')).tasks.length, 0);
   assert.ok(!(await readFile(path.join(c.state, 'runs', start.runId + '.json'), 'utf8')).includes('must-not-be-saved'));
 });
@@ -135,25 +135,13 @@ test('an idempotency collision in another chat cannot misattribute or duplicate 
   assert.equal((await c.call('start_task', { ...input, callerThreadId: 'one' })).runId, first.runId);
 });
 
-test('MCP task tools expose a self-contained read-only Apps resource with text fallback', async t => {
+test('task tools provide structured results without embedded resources', async t => {
   const c = await setup(t);
-  const tools = (await c.client.listTools()).tools;
-  const resourceUri = tools.find(t => t.name === 'start_task')._meta.ui.resourceUri;
-  assert.equal(resourceUri, 'ui://seekwing/tasks-v061.html');
-  for(const name of ['list_tasks', 'get_task', 'wait_task', 'reply_task', 'cancel_task'])
-    assert.equal(tools.find(t => t.name === name)._meta.ui.resourceUri, resourceUri);
-  const resource = (await c.client.readResource({ uri: resourceUri })).contents[0];
-  assert.equal(resource.mimeType, 'text/html;profile=mcp-app');
-  assert.deepEqual(resource._meta.ui.csp.connectDomains, []);
-  assert.match(resource.text, /ui\/initialize/);
-  assert.ok(!resource.text.includes('/* SEEKWING_MARKDOWN */'), 'Markdown parser must be bundled into the shipped resource');
-  assert.match(resource.text, /seekwingMarkdown/);
-  assert.ok(!resource.text.includes('/* SEEKWING_STYLES */'));
-  assert.ok(!resource.text.includes('SEEKWING_LOGO'));
-  assert.match(resource.text, /data:image\/png;base64,/);
-  for(const uri of ['ui://seekwing/tasks-v060.html', 'ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html'])
-    assert.equal((await c.client.readResource({uri})).contents[0].text,resource.text);
-  assert.ok(!resource.text.includes('respond_to_permission'));
+  const { tools } = await c.client.listTools();
+  assert.ok(tools.every(tool => !tool._meta?.ui));
+  assert.equal(c.client.getServerCapabilities().resources, undefined);
+  for (const name of ['list_tasks', 'start_task', 'get_task', 'wait_task', 'reply_task', 'cancel_task'])
+    assert.ok(tools.some(tool => tool.name === name));
   const result = await c.client.callTool({ name: 'list_tasks', arguments: {} });
   assert.equal(result.content[0].type, 'text');
   assert.ok(Array.isArray(result.structuredContent.tasks));

@@ -67,6 +67,8 @@ test('Grok diagnostics distinguish an interactive login from an unadvertised aut
     assert.equal(result.authentication.status, expected);
     assert.equal(result.authentication.verified, false);
     assert.equal(result.authentication.methodId, null);
+    assert.equal(result.preflight.canAttemptSession, false);
+    assert.equal(result.preflight.nextStep, result.authentication.guidance);
     assert.ok(!(await c.trace()).some(r => r.method === 'authenticate' || r.method === 'session/new'));
   }
 });

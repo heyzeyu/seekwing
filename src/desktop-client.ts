@@ -103,7 +103,8 @@ export class DesktopWorker implements Worker {
 export async function desktopDoctor(config: Config) {
   const client = new DesktopClient(config);
   const { version: companionVersion, ...hello } = await client.connect();
-  return { ...hello, version: VERSION, companionVersion, endpointFile: config.desktopEndpoint,
+  return { ...hello, preflight: { canAttemptSession: true, nextStep: 'Check the Desktop model catalog with inspect_models.' },
+    version: VERSION, companionVersion, endpointFile: config.desktopEndpoint,
     warnings: companionVersion === VERSION ? [] : ['The Desktop companion version differs from this MCP. Run desktop-install and restart DeepSeek Harness to load the same release.'],
     note: 'Desktop companion handshake verified. No prompt was sent; generation is not yet verified.' };
 }

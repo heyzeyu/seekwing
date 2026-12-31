@@ -79,6 +79,7 @@ export async function grokDoctor(config: Config) {
     return { version: VERSION, backend: 'grok', sessionMode: 'background', command: config.grokCommand,
       stateDir: config.stateDir, grokHome: config.grokHome, defaultRoute: { provider: 'grok-cli', model: config.grokModel ?? 'native-default' },
       apiKeyPresent: Boolean(config.env.XAI_API_KEY?.trim()), authentication: auth, protocol,
+      preflight: { canAttemptSession: Boolean(auth.methodId), nextStep: auth.guidance ?? 'Check model access with inspect_models before submitting work. Authentication remains unverified.' },
       warnings: [auth.guidance, worker.stderr].filter(Boolean),
       note: 'ACP handshake verified. Login, session sandbox and generation are checked when a task opens its session. Native history is stored in Grok home; this does not attach to an open TUI.' };
   } catch (error) {

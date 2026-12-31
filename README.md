@@ -8,6 +8,8 @@
 
 SeekWing lets Codex assign scoped work to DeepSeek Harness, Grok or Antigravity, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
 
+**v0.6.4** Track tasks through text and structured results. Check doctor for the selected Grok or Desktop mode before the first submission.
+
 **v0.6.3** Clarifies how to verify local tests, remote commits and deployments separately.
 
 **v0.6.2** separates local checks from managed tasks. Run the following from the installed plugin root.
@@ -21,20 +23,6 @@ node dist/seekwing.mjs doctor --backend deepseek --session-mode background
 Version and help work without a backend. For a handshake, choose `deepseek`, `grok` or `agy`. Desktop mode is available for DeepSeek. In an active Codex session use MCP `doctor` to check the host's environment. Both routes call the same diagnostic and send no model prompt. A shell alias or executable named `dsh` may point elsewhere. Use the packaged launcher for diagnostics and MCP for model selection, submissions, follow-ups, approvals and cancellation.
 
 **v0.6.0** adds Google Antigravity CLI through `agy acp`. Choose `backend: agy` for background tasks, exact model and thinking level selection, file review, one-time approvals and persistent follow-ups. [Antigravity setup](#use-google-antigravity)
-
-**v0.5.1** checks the selected model and reasoning effort before submitting a prompt. It isolates the two providers' API key variables, gives cancellation priority over unsent permissions and coalesces streaming writes. Finished task cards support navigating to failed calls and paging through retained tool evidence.
-
-**v0.5.0** added light and dark themes, responsive panels and expandable long replies. [UI behavior and verification](docs/task-visibility.zh-CN.md#v050-界面与阅读体验打磨).
-
-**v0.4.4 adds a terminal-style live view:** commands and tool output grow in a shared console, with stable output nodes and pause/resume following. Active cards sync local ACP evidence every 0.5 seconds. This displays events emitted by the CLI; it does not mirror its full native TUI or simulate token streaming.
-
-**v0.4.3 renders Markdown replies:** headings, lists, tables and code blocks are formatted directly. Runtime metadata is collapsed under task details, and refresh preserves disclosure and reading positions. The renderer is bundled locally with raw HTML disabled.
-
-**v0.4.2 shows live execution logs:** visible replies, commands, tool status and text results appear without expanding raw JSON. Long sessions continue retaining recent tools beyond the first 100 calls. Verified with a real Grok command producing output while running.
-
-**v0.4.1 fixed empty task cards:** bind the run from tool input before completion, read compatible result formats, and follow the latest output every second. Reopen the card in a fresh chat after updating.
-
-**v0.4.0 added caller attribution, capability discovery and optional MCP Apps task cards.** See [visibility and ownership](docs/task-visibility.zh-CN.md). Cards render only in compatible hosts; native Codex sidebar chats require an explicit host-created supervisor workflow.
 
 **v0.3.0 added the Grok adapter:** one MCP toolset with `backend: deepseek | grok`, shared durable tasks and independent runtime configuration. Existing DeepSeek defaults and history stay compatible. [Implementation and real test evidence](docs/grok-adapter.zh-CN.md).
 
@@ -193,11 +181,7 @@ Task records retain the original delegating `origin`, this turn's `submittedBy`,
 
 `list_tasks` defaults to `scope: auto`: current-chat origin when known, otherwise an explicitly labeled all-local listing. `scope: current` returns no claimed tasks if identity is missing; `scope: all` also includes legacy/unidentified runs. Replies preserve origin and record the current submitter separately.
 
-Task tools return a self-contained MCP Apps card for compatible hosts, with status, read-only refresh, paginated output and tool evidence. Active visible cards refresh every second, pause when hidden and stop on errors or completion. Text/structured results remain the fallback. No permission grants, extra model calls, public deployment or native Codex chats are performed by the card. A separate Codex supervisor chat is an optional host workflow documented in the skill, not an external native-agent registration API.
-
 ### Review tool failures
-
-After a task ends, use the card's failure button to jump to the failed step. Repeated clicks cycle through retained failures. The two navigation buttons page through tool records independently of the text reply.
 
 `get_task` shows the latest 20 calls by default. Use `toolCallOffset: 0` for the first page and continue with `nextToolCallOffset` until it is null. To inspect a failure directly, pass an offset from `failedToolCallOffsets`. The record keeps up to 100 calls. When `toolCallsTruncated` is true, earlier evidence is unavailable. `failedToolCallCount` counts retained failures only. Active tasks may change the offsets.
 
@@ -219,7 +203,7 @@ The background Harness home is `<state>/harness`, separate from Desktop. Desktop
 
 Cross-process cancellation and permission controls are published as complete files; owners cannot consume a partially written message. Failed writes deliver no command. Concurrent retries keep the original `idempotencyKey`; losing or uncertain requests create no replacement task record and never automatically replay an instruction.
 
-Desktop HTTP bodies are capped at 512 KiB and decoded after byte assembly, preserving split UTF-8 and supported long prompts. Both backends reject incompatible protocol versions before sending instructions. Upgrade an incompatible companion with `desktop-install`, then restart Harness. The v0.4.0 attribution and task-card changes need a fresh Codex chat, not a native runtime restart; an already compatible companion still works.
+Desktop HTTP bodies are capped at 512 KiB and decoded after byte assembly, preserving split UTF-8 and supported long prompts. Both backends reject incompatible protocol versions before sending instructions. Upgrade an incompatible companion with `desktop-install`, then restart Harness.
 
 Task deadlines range from 10 to 3600 seconds. Background cancellation uses ACP and then its owned process group if needed. Desktop uses native session cancellation and never kills the Host; uncertain cleanup is reported. Terminal status follows cleanup. Concurrency is limited per MCP server, with an additional eight-run limit in the Desktop Host; session locks are shared by servers using the same state directory. History has no automatic expiry; stop related tasks before removing state.
 

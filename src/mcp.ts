@@ -5,7 +5,6 @@ import { z } from 'zod';
 import { backendDoctor, createWorker } from './backends.js';
 import { backendCapabilities } from './capabilities.js';
 import { callerOrigin, taskOwnership } from './origin.js';
-import taskBoard from './task-board.html';
 import { DesktopClient } from './desktop-client.js';
 import { BACKENDS, VERSION, sessionModeFor, workspacePath, type Config } from './config.js';
 import { TaskManager } from './tasks.js';
@@ -18,7 +17,6 @@ const idempotencyKey = z.string().min(1).max(200).optional().describe('Reuse the
 const timeoutSeconds = z.number().int().min(10).max(3_600).default(600);
 const backend = z.enum(BACKENDS).optional().describe('Native agent runtime. Omitted uses SEEKWING_BACKEND (deepseek by default). Grok and Google Antigravity (agy) use background sessions.');
 const callerThreadId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/).optional().describe('Actual calling Codex chat ID when request metadata is unavailable (read CODEX_THREAD_ID in that chat). Never invent it or pass a worker session ID. Attribution only, not an access token.');
-const taskUi = { ui: { resourceUri: 'ui://seekwing/tasks-v061.html', visibility: ['model', 'app'] } };
 
 function view(task: Task, caller: TaskOrigin, offset = 0, limit = 12_000, includeToolCalls = true, toolCallOffset?: number) {
   const { instruction: _, acceptance: __, toolCalls, ...rest } = task;
@@ -40,7 +38,7 @@ export async function serve(config: Config): Promise<void> {
   const manager = new TaskManager(config);
   await manager.init();
   const server = new McpServer({ name: 'seekwing', version: VERSION }, {
-    instructions: 'Use the packaged SeekWing CLI for standalone help, version and diagnostics. Use doctor to check this MCP environment. Delegate scoped work through start_task with backend. Call list_backends to learn adapter differences and caller attribution. Supply a short title. Show the user the backend, run ID and status. list_tasks defaults to the current chat when its identity is known. Never label all local runs as your own. Continue with reply_task, preserving backend/session/origin. completed requires independent review. Never automatically grant permissions. UI cards are optional; these tools do not create native Codex subagent chats.',
+    instructions: 'Use the packaged SeekWing CLI for standalone help, version and diagnostics. Use doctor to check this MCP environment. Delegate scoped work through start_task with backend. Call list_backends to learn adapter differences and caller attribution. Supply a short title. Show the user the backend, run ID and status. list_tasks defaults to the current chat when its identity is known. Never label all local runs as your own. Continue with reply_task, preserving backend/session/origin. completed requires independent review. Never automatically grant permissions. Before submitting a Desktop or Grok task, check doctor in the same mode. Stop on handshake failure or unavailable authentication. Task results include text and structured data.',
   });
   const result = async (operation: () => Promise<unknown>) => {
     try {
@@ -54,20 +52,13 @@ export async function serve(config: Config): Promise<void> {
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
   const caller = (extra?: { _meta?: Record<string, unknown> }, explicit?: string) => callerOrigin(config.env, server.server.getClientVersion()?.name, extra?._meta, explicit);
 
-  for(const uri of [taskUi.ui.resourceUri, 'ui://seekwing/tasks-v060.html', 'ui://seekwing/tasks-v051.html', 'ui://seekwing/tasks-v050.html', 'ui://seekwing/tasks-v044.html', 'ui://seekwing/tasks-v043.html', 'ui://seekwing/tasks-v042.html', 'ui://seekwing/tasks-v041.html', 'ui://seekwing/tasks.html']) server.registerResource('seekwing-task-board-' + uri, uri, {
-    title: 'SeekWing tasks', mimeType: 'text/html;profile=mcp-app',
-    description: 'Read-only task status and output. Permission decisions remain in the conversation or native agent UI.',
-  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: taskBoard,
-    _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true } } }] }));
-
   server.registerTool('list_backends', {
     title: 'SeekWing capabilities',
     description: 'Discover DeepSeek, Grok and Antigravity capabilities, limitations and caller attribution without starting a runtime. Native model quality and tool availability are not inferred.',
     inputSchema: { callerThreadId }, annotations: read,
   }, ({ callerThreadId }, extra) => result(async () => ({ version: VERSION, backends: await backendCapabilities(config), caller: caller(extra, callerThreadId),
     ownershipMeaning: 'origin identifies the original delegating chat; submittedBy identifies the caller of this turn. Attribution and list filters are not an access-control boundary. Old or unidentified runs remain unknown.',
-    presentation: { inline: 'MCP Apps task card when the host renders UI; structured/text results always available',
-      nativeCodexSubagent: false, sidebarChat: 'Optional host-created Codex supervisor chat; requires an explicit user request and host create_thread support. SeekWing cannot register external agents as native Codex chats.' } })));
+    presentation: { inline: 'Text and structured results', nativeCodexSubagent: false } })));
 
   server.registerTool('doctor', {
     description: 'Check the ACP or Desktop companion handshake. Grok also reports advertised background authentication or login guidance. No credential validation or generation.',
@@ -97,7 +88,7 @@ export async function serve(config: Config): Promise<void> {
   }));
 
   server.registerTool('start_task', {
-    title: 'Delegate a SeekWing task', _meta: taskUi,
+    title: 'Delegate a SeekWing task',
     description: 'Start a DeepSeek, Grok or Google Antigravity (agy) subagent in an absolute local workspace. Returns a run ID before completion; use wait_task. workspace-write requires an assignment that authorizes edits. No automatic approvals or remote host inference.',
     inputSchema: { title: z.string().trim().min(1).max(160).optional().describe('Short user-visible task title; exclude secrets.'), callerThreadId,
       workspace: z.string().min(1), instruction, acceptance, backend,
@@ -111,7 +102,7 @@ export async function serve(config: Config): Promise<void> {
   }));
 
   server.registerTool('get_task', {
-    title: 'SeekWing task progress', _meta: taskUi,
+    title: 'SeekWing task progress',
     description: 'Read task progress and untrusted output. Tool evidence defaults to the last 20 retained calls. Start at toolCallOffset 0 after completion and follow nextToolCallOffset. failedToolCallCount covers the retained window of at most 100 calls. toolCallsTruncated means older evidence was discarded.',
     inputSchema: { runId, outputOffset: z.number().int().min(0).default(0), outputLimit: z.number().int().min(1).max(40_000).default(12_000),
       outputTail: z.boolean().default(false).describe('Return the latest output window for a live view; overrides outputOffset. Defaults to false for existing paginated callers.'),
@@ -123,13 +114,13 @@ export async function serve(config: Config): Promise<void> {
   }));
 
   server.registerTool('wait_task', {
-    title: 'Wait for a SeekWing task', _meta: taskUi,
+    title: 'Wait for a SeekWing task',
     description: 'Wait up to 30 seconds for a terminal state or pending permission. A timeout returns current progress and does not cancel the task. Repeat while doing useful independent work.',
     inputSchema: { runId, seconds: z.number().int().min(0).max(30).default(25) }, annotations: read,
   }, ({ runId, seconds }, extra) => result(async () => view(await manager.wait(runId, seconds), caller(extra))));
 
   server.registerTool('reply_task', {
-    title: 'Continue a SeekWing task', _meta: taskUi,
+    title: 'Continue a SeekWing task',
     description: 'Resume a finished SeekWing task in the same persisted native session. Backend, workspace, model and permission mode remain fixed. Never replay a possibly applied instruction just because the transport disconnected.',
     inputSchema: { runId, instruction, acceptance, callerThreadId, idempotencyKey, timeoutSeconds: timeoutSeconds.optional() }, annotations: write,
   }, ({ runId, instruction, acceptance, idempotencyKey, timeoutSeconds, callerThreadId }, extra) => result(async () => {
@@ -138,7 +129,7 @@ export async function serve(config: Config): Promise<void> {
   }));
 
   server.registerTool('cancel_task', {
-    title: 'Cancel a SeekWing task', _meta: taskUi,
+    title: 'Cancel a SeekWing task',
     description: 'Cancel a task and wait for the owned native worker to stop. If status is still cancelling, use wait_task; cancellation is not rollback of file changes.',
     inputSchema: { runId }, annotations: { ...write, openWorldHint: false },
   }, ({ runId }, extra) => result(async () => view(await manager.cancel(runId), caller(extra))));
@@ -149,7 +140,7 @@ export async function serve(config: Config): Promise<void> {
   }, ({ runId, permissionId, optionId }, extra) => result(async () => view(await manager.respond(runId, permissionId, optionId), caller(extra))));
 
   server.registerTool('list_tasks', {
-    title: 'SeekWing tasks', _meta: taskUi,
+    title: 'SeekWing tasks',
     description: 'List durable runs, filtered before limiting. auto selects current-chat origin when known; otherwise explicitly labels an all-local listing. current never falls back to all. Legacy runs have unknown origin. Scope is attribution, not access control.',
     inputSchema: { limit: z.number().int().min(1).max(50).default(10), scope: z.enum(['auto', 'current', 'all']).default('auto'),
       callerThreadId, backend: z.enum(BACKENDS).optional().describe('Optional filter; omitted includes both backends.'), rootRunId: runId.optional(),
@@ -161,8 +152,6 @@ export async function serve(config: Config): Promise<void> {
       && (!backend || (task.backend ?? 'deepseek') === backend) && (!status || task.status === status)
       && (!rootRunId || (task.rootRunId ?? task.parentRunId ?? task.runId) === rootRunId));
     return { scope: resolvedScope, caller: origin,
-      // Pin a card's current-chat query when UI calls do not receive the original
-      // host metadata. A conflicting new request identity still fails explicitly.
       filters: { limit, scope: resolvedScope, ...((resolvedScope === 'current' ? origin.threadId : callerThreadId)
         ? { callerThreadId: resolvedScope === 'current' ? origin.threadId : callerThreadId } : {}), backend, rootRunId, status },
       ...(!origin.threadId ? { ownershipWarning: resolvedScope === 'current'
