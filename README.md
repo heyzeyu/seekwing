@@ -8,6 +8,8 @@
 
 SeekWing lets Codex assign scoped work to DeepSeek Harness, Grok or Antigravity, wait for results, continue the same session with corrections, and independently check files and tests. **Seek** comes from DeepSeek; **Wing** is your coding wingman.
 
+**v0.6.3** Clarifies how to verify local tests, remote commits and deployments separately.
+
 **v0.6.2** separates local checks from managed tasks. Run the following from the installed plugin root.
 
 ```sh

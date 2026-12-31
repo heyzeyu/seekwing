@@ -157,7 +157,7 @@
   };
   if(typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(document.body);
   if(window.parent===window){error(new Error('此卡片需要支持 MCP Apps 的宿主。仍可通过 SeekWing 工具查询任务。'));return;}
-  request('ui/initialize',{appInfo:{name:'seekwing-task-board',version:'0.6.2'},appCapabilities:{},protocolVersion:'2026-01-26'})
+  request('ui/initialize',{appInfo:{name:'seekwing-task-board',version:'0.6.3'},appCapabilities:{},protocolVersion:'2026-01-26'})
     .then(result=>{
       hostContext(result?.hostContext);
       toolName=result?.hostContext?.toolInfo?.tool?.name;
